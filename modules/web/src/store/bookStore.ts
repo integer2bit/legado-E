@@ -7,24 +7,7 @@ import type {
   BookProgress,
   SeachBook,
 } from '@/book'
-import type { webReadConfig } from '@/web'
 import { ElMessage } from 'element-plus/es'
-
-const default_config: webReadConfig = {
-  theme: 0,
-  font: 0,
-  fontSize: 18,
-  readWidth: 800,
-  infiniteLoading: false,
-  customFontName: '',
-  jumpDuration: 1000,
-  spacing: {
-    paragraph: 1,
-    line: 0.8,
-    letter: 0,
-  },
-}
-let webReadConfigLoadedDate: Date | undefined
 
 export const useBookStore = defineStore('book', {
   state: () => {
@@ -40,9 +23,7 @@ export const useBookStore = defineStore('book', {
       popCataVisible: false,
       contentLoading: true,
       showContent: false,
-      config: default_config,
       miniInterface: false,
-      readSettingsVisible: false,
     }
   },
   getters: {
@@ -60,10 +41,6 @@ export const useBookStore = defineStore('book', {
         durChapterTitle: title,
       }
     },
-    theme: state => {
-      return state.config.theme
-    },
-    isNight: state => state.config.theme == 6,
   },
   actions: {
     /** 从后端加载书架书籍，优先返回内存缓存 */
@@ -168,26 +145,6 @@ export const useBookStore = defineStore('book', {
     },
     setReadingBook(readingBook: typeof this.readingBook) {
       this.readingBook = readingBook
-    },
-    /** 只从从后端加载一次web阅读配置 */
-    async loadWebConfig() {
-      if (webReadConfigLoadedDate === undefined) {
-        const _config = await API.getReadConfig()
-        webReadConfigLoadedDate = new Date()
-        console.log(
-          `${this.$id}.loadWebConfig: ${webReadConfigLoadedDate.toLocaleString()}成功加载阅读配置`,
-        )
-        return this.setConfig(_config)
-      }
-      console.log(
-        `${this.$id}.loadWebConfig: 已于${webReadConfigLoadedDate.toLocaleString()}成功加载`,
-      )
-    },
-    setConfig(config?: webReadConfig) {
-      this.config = Object.assign({}, this.config, config)
-    },
-    setReadSettingsVisible(visible: boolean) {
-      this.readSettingsVisible = visible
     },
     setShowContent(visible: boolean) {
       this.showContent = visible

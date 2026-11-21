@@ -1,7 +1,6 @@
 /** https://github.com/gedoor/legado/tree/master/app/src/main/java/io/legado/app/api */
 /** https://github.com/gedoor/legado/tree/master/app/src/main/java/io/legado/app/web */
 
-import type { webReadConfig } from '@/web'
 import ajax from './axios'
 import type {
   BaseBook,
@@ -49,11 +48,12 @@ const getReadConfig = async (http_url = legado_http_entry_point) => {
   })
   if (data.isSuccess) {
     try {
-      return JSON.parse(data.data) as webReadConfig
+      return JSON.parse(data.data) as Record<string, unknown>
     } catch {}
   }
 }
-const saveReadConfig = (config: webReadConfig) =>
+/** 阅读设置是一段不透明 JSON，结构由前端自己维护 */
+const saveReadConfig = (config: unknown) =>
   ajax.post<LeagdoApiResponse<string>>('saveReadConfig', config)
 
 /** @deprecated: 使用`API.saveBookProgressWithBeacon`以确保在页面或者直接关闭的情况下保存进度 */

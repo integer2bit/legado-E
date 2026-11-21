@@ -492,7 +492,6 @@ const openUpload = () => {
 
 onMounted(async () => {
   try {
-    await store.loadWebConfig()
     await Promise.all([store.loadBookShelf(), loadGroups()])
   } finally {
     loading.value = false
