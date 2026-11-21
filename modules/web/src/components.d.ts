@@ -11,7 +11,6 @@ declare module 'vue' {
     AutoReadBar: typeof import('./components/reader/AutoReadBar.vue')['default']
     BookCard: typeof import('./components/BookCard.vue')['default']
     BookItems: typeof import('./components/BookItems.vue')['default']
-    CatalogItem: typeof import('./components/CatalogItem.vue')['default']
     ChapterBody: typeof import('./components/reader/ChapterBody.vue')['default']
     CustomThemeModal: typeof import('./components/reader/CustomThemeModal.vue')['default']
     ElButton: typeof import('element-plus/es')['ElButton']
@@ -39,7 +38,6 @@ declare module 'vue' {
     ElTag: typeof import('element-plus/es')['ElTag']
     ElText: typeof import('element-plus/es')['ElText']
     KeyBindingsModal: typeof import('./components/reader/KeyBindingsModal.vue')['default']
-    PopCatalog: typeof import('./components/PopCatalog.vue')['default']
     ReaderSettings: typeof import('./components/reader/ReaderSettings.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
@@ -50,6 +48,8 @@ declare module 'vue' {
     SourceList: typeof import('./components/SourceList.vue')['default']
     SourceTabForm: typeof import('./components/SourceTabForm.vue')['default']
     SourceTabTools: typeof import('./components/SourceTabTools.vue')['default']
+    TocDrawer: typeof import('./components/reader/TocDrawer.vue')['default']
+    TocItem: typeof import('./components/reader/TocItem.vue')['default']
     ToolBar: typeof import('./components/ToolBar.vue')['default']
   }
 }

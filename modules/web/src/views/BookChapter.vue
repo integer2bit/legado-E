@@ -164,22 +164,14 @@
       @stop="stopAutoRead"
     />
 
-    <!-- 目录抽屉 -->
-    <el-drawer
-      v-model="showToc"
-      class="reader-drawer reader-drawer-toc"
-      direction="btt"
-      size="70%"
-      :with-header="false"
-      :append-to-body="false"
+    <!-- 目录抽屉（左侧，参考 kukume） -->
+    <TocDrawer
+      v-model:show="showToc"
+      :chapters="catalog"
+      :cur-index="curIndex"
       :style="drawerStyle"
-    >
-      <div class="drawer-head">
-        <span>目录</span>
-        <span class="muted">共 {{ catalog.length }} 章</span>
-      </div>
-      <PopCatalog @getContent="onCatalogSelect" />
-    </el-drawer>
+      @go="onCatalogSelect"
+    />
 
     <ReaderSettings
       v-model:show="showSettings"
@@ -234,7 +226,7 @@ import AutoReadBar from '@/components/reader/AutoReadBar.vue'
 import ReaderSettings from '@/components/reader/ReaderSettings.vue'
 import CustomThemeModal from '@/components/reader/CustomThemeModal.vue'
 import KeyBindingsModal from '@/components/reader/KeyBindingsModal.vue'
-import PopCatalog from '@/components/PopCatalog.vue'
+import TocDrawer from '@/components/reader/TocDrawer.vue'
 import type { Segment } from '@/components/reader/types'
 import { useBookStore } from '@/store/bookStore'
 import {
@@ -828,7 +820,6 @@ watch(mode, () => {
   void goChapter(curIndex.value, curPos.value)
 })
 
-watch(showToc, v => store.setPopCataVisible(v))
 watch(curIndex, v => (store.readingBook.chapterIndex = v))
 
 onMounted(async () => {
@@ -890,6 +881,7 @@ onUnmounted(() => {
   window.removeEventListener('beforeunload', onBeforeUnload)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   saveProgress(true)
+  readerStore.flush()
 })
 
 // 搜索书未加入书架时，离开前询问

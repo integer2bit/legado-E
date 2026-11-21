@@ -131,6 +131,18 @@ CI 里的 `pnpm build` 行为不变（仍由 `GITHUB_ENV` 判断是否复制）�
 - 进度兼容：内部使用 0..10000 的章内比例，保存时换算回 App 的字符偏移 `durChapterPos`
 - 菜单在滚动超过 30px 时自动收起；桌面端滚动模式显示侧边上一章/下一章按钮
 
+### 第五阶段：目录与设置持久化
+
+- 目录改为 kukume 风格的**左侧抽屉**（360px，窄屏 88vw）
+  - 标题显示章节总数；章节搜索框；「当前章」按钮
+  - 打开时从第 1 章开始显示（不再被自动拉回当前章，之前 `onUpdated` 每次更新都滚回当前章导致列表无法上下浏览）
+  - 单列 42px 行高，当前章高亮，卷名不可点击
+- 阅读设置持久化修复
+  - localStorage + App `saveReadConfig` 双写，保存防抖 800ms
+  - 配置带 `updatedAt`：只有 App 里的配置比本地新才覆盖本地，避免 App 保存失败/旧配置导致刷新后回到默认
+  - `visibilitychange` / `pagehide` 用 `sendBeacon` 保存；退出阅读页时 `flush()`
+  - 旧版 `webReadConfig`（数字主题/字体/间距）自动迁移
+
 已知限制：
 - 屏幕常亮依赖 Screen Wake Lock，局域网 `http://` 不是安全上下文，通常不可用
 - 字体上传在本机浏览器 IndexedDB 中，不随 App 同步到其他设备

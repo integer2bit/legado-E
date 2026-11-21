@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
-import { ref, watch } from 'vue'
-import API from '@api'
+import { ref, toRaw, watch } from 'vue'
+import API, { legado_http_entry_point } from '@api'
 import { isLight, mix } from '@/utils/color'
 import {
   defaultKeyBindings,
@@ -118,6 +118,8 @@ export interface ReaderConfig {
   titleSize?: number
   titleTop?: number
   titleBottom?: number
+  /** 最后一次修改时间，用于和 App 里的配置比较新旧 */
+  updatedAt?: number
 }
 
 const defaults: ReaderConfig = {
@@ -177,42 +179,89 @@ function migrate(raw: unknown): ReaderConfig {
 }
 
 const LOCAL_KEY = 'legado_reader_config'
+const LOCAL_AT_KEY = 'legado_reader_config_at'
+
+function readLocal(): { config: ReaderConfig; at: number } | null {
+  try {
+    const raw = localStorage.getItem(LOCAL_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as ReaderConfig
+    const at = Number(localStorage.getItem(LOCAL_AT_KEY) || parsed.updatedAt || 0)
+    return { config: migrate(parsed), at: Number.isFinite(at) ? at : 0 }
+  } catch {
+    return null
+  }
+}
 
 export const useReaderConfig = defineStore('readerConfig', () => {
-  let initial = migrate(null)
-  try {
-    const s = localStorage.getItem(LOCAL_KEY)
-    if (s) initial = migrate(JSON.parse(s))
-  } catch {
-    /* ignore */
-  }
-
-  const config = ref<ReaderConfig>(initial)
+  const local = readLocal()
+  const config = ref<ReaderConfig>(local?.config ?? migrate(null))
+  let localAt = local?.at ?? 0
   let syncTimer: ReturnType<typeof setTimeout> | null = null
   let loadedRemote = false
 
+  function saveLocal() {
+    try {
+      localStorage.setItem(LOCAL_KEY, JSON.stringify(config.value))
+      localStorage.setItem(LOCAL_AT_KEY, String(localAt))
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /** 立即保存到本地和 App；beacon 用于页面关闭 / 切到后台 */
+  function saveNow(beacon = false) {
+    if (!loadedRemote) return
+    localAt = Date.now()
+    saveLocal()
+    const payload = { ...toRaw(config.value), updatedAt: localAt }
+    if (beacon && navigator.sendBeacon) {
+      navigator.sendBeacon(
+        new URL('saveReadConfig', legado_http_entry_point).toString(),
+        JSON.stringify(payload),
+      )
+    } else {
+      API.saveReadConfig(payload).catch(() => undefined)
+    }
+  }
+
+  function flush(beacon = false) {
+    if (syncTimer) {
+      clearTimeout(syncTimer)
+      syncTimer = null
+    }
+    saveNow(beacon)
+  }
+
   watch(
     config,
-    v => {
-      try {
-        localStorage.setItem(LOCAL_KEY, JSON.stringify(v))
-      } catch {
-        /* ignore */
-      }
+    () => {
+      localAt = Date.now()
+      saveLocal()
       if (!loadedRemote) return
       if (syncTimer) clearTimeout(syncTimer)
       syncTimer = setTimeout(() => {
-        API.saveReadConfig(v).catch(() => undefined)
-      }, 1000)
+        syncTimer = null
+        saveNow()
+      }, 800)
     },
     { deep: true },
   )
 
-  /** 从 App 同步阅读设置（多设备共享） */
+  /**
+   * 从 App 同步阅读设置。
+   * 只有 App 里的配置比本地新（updatedAt 更大）时才覆盖本地，
+   * 避免 App 里保存失败或保存的是旧配置时，刷新页面把本地设置重置回默认值。
+   */
   async function loadRemote() {
     try {
-      const remote = await API.getReadConfig()
-      if (remote) config.value = migrate(remote)
+      const remote = (await API.getReadConfig()) as ReaderConfig | undefined
+      const remoteAt = Number(remote?.updatedAt || 0)
+      if (remote && remoteAt > localAt) {
+        config.value = migrate(remote)
+        localAt = remoteAt
+        saveLocal()
+      }
     } catch {
       /* ignore */
     } finally {
@@ -222,7 +271,16 @@ export const useReaderConfig = defineStore('readerConfig', () => {
 
   function reset() {
     config.value = { ...defaults, keys: defaultKeyBindings() }
+    flush()
   }
 
-  return { config, loadRemote, reset }
+  // 关闭页面 / 切到后台时把还没发出去的设置用 beacon 发出去
+  if (typeof window !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flush(true)
+    })
+    window.addEventListener('pagehide', () => flush(true))
+  }
+
+  return { config, loadRemote, reset, flush }
 })
