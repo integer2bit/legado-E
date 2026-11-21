@@ -1,0 +1,110 @@
+name: Release arm64-v8a
+
+on:
+  # 手动触发：Actions → Release arm64-v8a → Run workflow
+  workflow_dispatch:
+  # 推送 v* 标签时自动构建并发布
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          # versionCode 依赖 git 提交数，必须是完整历史
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+
+      - name: Configure signing
+        run: |
+          # 使用仓库内已有的测试密钥（与上游 test 工作流相同，仅用于自用构建）
+          cp .github/workflows/legado.jks app/legado.jks
+          cat >> gradle.properties <<'EOF'
+          RELEASE_STORE_FILE=./legado.jks
+          RELEASE_KEY_ALIAS=legado
+          RELEASE_STORE_PASSWORD=gedoor_legado
+          RELEASE_KEY_PASSWORD=gedoor_legado
+          EOF
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Build arm64-v8a release APK
+        run: >-
+          ./gradlew app:assembleAppRelease
+          -PtargetAbi=arm64-v8a
+          --build-cache --parallel --stacktrace
+
+      - name: Collect APK
+        id: prep
+        run: |
+          set -euo pipefail
+          VERSION=$(date -d "8 hour" -u +3.%y.%m%d%H)
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="v${VERSION}.${GITHUB_RUN_NUMBER}"
+          fi
+          APK=$(find app/build/outputs/apk/app/release -name '*.apk' | head -n1)
+          mkdir -p out
+          OUT="legado-web-arm64-v8a-${VERSION}.apk"
+          cp "$APK" "out/$OUT"
+          {
+            echo "tag=${TAG}"
+            echo "version=${VERSION}"
+            echo "apk=out/${OUT}"
+            echo "sha256=$(sha256sum "out/${OUT}" | cut -d' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
+          ls -lh "out/${OUT}"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: legado-web-arm64-v8a
+          path: ${{ steps.prep.outputs.apk }}
+          if-no-files-found: error
+
+      - name: Create / update release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.prep.outputs.tag }}
+          name: legado-E web ${{ steps.prep.outputs.version }} (arm64-v8a)
+          body: |
+            自动构建的 **arm64-v8a** APK（仅 arm64 设备）。
+
+            - 版本：`${{ steps.prep.outputs.version }}`
+            - 包名：`io.legado.app.release`（可与官方版共存）
+            - 提交：`${{ github.sha }}`
+            - SHA-256：`${{ steps.prep.outputs.sha256 }}`
+
+            安装：下载 APK 直接安装；打开 App 后到「我的 → Web 服务」开启服务，
+            浏览器访问 `http://手机IP:1122`，书架/阅读/书源/规则均已改为新版界面。
+
+            签名沿用仓库内的测试密钥，仅供自用构建。
+          files: ${{ steps.prep.outputs.apk }}
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

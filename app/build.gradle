@@ -58,6 +58,13 @@ android {
         buildConfigField "String", "Cronet_Version", "\"$CronetVersion\""
         buildConfigField "String", "Cronet_Main_Version", "\"$CronetMainVersion\""
 
+        // CI 可以只打包指定 ABI，例如 -PtargetAbi=arm64-v8a（多个用逗号分隔）
+        if (project.hasProperty("targetAbi")) {
+            ndk {
+                abiFilters(*project.property("targetAbi").toString().split(","))
+            }
+        }
+
         javaCompileOptions {
             annotationProcessorOptions {
                 arguments += [
