@@ -1,19 +1,14 @@
 <template>
-  <div
-    :class="{ 'cata-wrapper': true, visible: popCataVisible }"
-    :style="popupTheme"
-  >
-    <div class="title">目录</div>
+  <div class="cata-wrapper">
     <virtual-list
-      style="height: 300px; overflow: auto"
-      :class="{ night: isNight, day: !isNight }"
+      class="cata-list"
       ref="virtualListRef"
       data-key="index"
       wrap-class="data-wrapper"
       item-class="cata"
       :data-sources="virtualListdata"
       :data-component="CatalogItem"
-      :estimate-size="40"
+      :estimate-size="44"
       :extra-props="{ gotoChapter, currentChapterIndex }"
     />
   </div>
@@ -21,67 +16,48 @@
 
 <script setup lang="ts">
 import VirtualList from 'vue3-virtual-scroll-list'
-import settings from '../config/themeConfig'
-import '../assets/fonts/popfont.css'
 import CatalogItem from './CatalogItem.vue'
 import type { BookChapter } from '@/book'
+import { useBookStore } from '@/store/bookStore'
 
 const store = useBookStore()
 
 const { catalog, popCataVisible, miniInterface } = storeToRefs(store)
 
-//主题
-const isNight = computed(() => store.theme)
-const theme = computed(() => store.theme)
-const popupTheme = computed(() => {
-  return {
-    background: settings.themes[theme.value].popup,
-  }
-})
-
-//虚拟列表 数据源
 const virtualListdata = computed(() => {
-  const catalogValue = catalog.value
-  if (miniInterface.value) return catalogValue
+  const list = catalog.value
+  if (miniInterface.value) return list
 
-  // pc端 virtualListIitem有2个章节
-  const length = Math.ceil(catalogValue.length / 2)
-  const virtualListDataSource = new Array<{
-    index: number
-    catas: BookChapter[]
-  }>(length)
-
+  // PC 端一个虚拟列表项里放两章
+  const length = Math.ceil(list.length / 2)
+  const result = new Array<{ index: number; catas: BookChapter[] }>(length)
   let i = 0
   while (i < length) {
-    virtualListDataSource[i] = {
-      index: i,
-      catas: catalogValue.slice(2 * i, 2 * i + 2),
-    }
+    result[i] = { index: i, catas: list.slice(2 * i, 2 * i + 2) }
     i++
   }
-  return virtualListDataSource
+  return result
 })
 
-//打开目录 计算当前章节对应的虚拟列表位置
-const virtualListRef = ref()
+const virtualListRef = ref<{ scrollToIndex: (index: number) => void }>()
+
 const currentChapterIndex = computed({
   get: () => store.readingBook.chapterIndex,
   set: value => (store.readingBook.chapterIndex = value),
 })
+
 const virtualListIndex = computed(() => {
   const index = currentChapterIndex.value
-  if (miniInterface.value) return index
-  // pc端 virtualListIitem有2个章节
-  return Math.floor(index / 2)
-})
-onUpdated(() => {
-  // dom更新触发ResizeObserver，更新虚拟列表内部的sizes Map
-  if (!popCataVisible.value) return
-  virtualListRef.value.scrollToIndex(virtualListIndex.value)
+  return miniInterface.value ? index : Math.floor(index / 2)
 })
 
-// 点击加载对应章节内容
-const emit = defineEmits(['getContent'])
+onUpdated(() => {
+  if (!popCataVisible.value) return
+  virtualListRef.value?.scrollToIndex(virtualListIndex.value)
+})
+
+const emit = defineEmits<{ getContent: [index: number] }>()
+
 const gotoChapter = (chapter: BookChapter) => {
   const chapterIndex = catalog.value.indexOf(chapter)
   currentChapterIndex.value = chapterIndex
@@ -92,45 +68,26 @@ const gotoChapter = (chapter: BookChapter) => {
 }
 </script>
 
-<style lang="scss" scoped>
+<style scoped>
 .cata-wrapper {
-  margin: -16px;
-  padding: 18px 0 24px 25px;
+  height: 100%;
+  min-height: 0;
+}
 
-  /* background: #ede7da url('../assets/imgs/themes/popup_1.png') repeat; */
-  .title {
-    font-size: 18px;
-    font-weight: 400;
-    font-family: FZZCYSK;
-    margin: 0 0 20px 0;
-    color: #ed4259;
-    width: fit-content;
-    border-bottom: 1px solid #ed4259;
-  }
-  :deep(.data-wrapper) {
-    .cata {
-      /*width: 50%;*/
-      height: 40px;
-      cursor: pointer;
-      font:
-        16px / 40px PingFangSC-Regular,
-        HelveticaNeue-Light,
-        'Helvetica Neue Light',
-        'Microsoft YaHei',
-        sans-serif;
-    }
-  }
+.cata-list {
+  height: 100%;
+  overflow: auto;
+}
 
-  .night {
-    :deep(.cata) {
-      border-bottom: 1px solid #666;
-    }
-  }
+.cata-wrapper :deep(.data-wrapper) {
+  padding: 0 16px;
+}
 
-  .day {
-    :deep(.cata) {
-      border-bottom: 1px solid #f2f2f2;
-    }
-  }
+.cata-wrapper :deep(.cata) {
+  height: 44px;
+  line-height: 44px;
+  border-bottom: 1px solid var(--app-border);
+  font-size: 14px;
+  color: var(--app-text);
 }
 </style>

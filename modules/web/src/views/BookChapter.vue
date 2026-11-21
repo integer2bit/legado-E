@@ -1,93 +1,39 @@
 <template>
-  <div
-    class="chapter-wrapper"
-    :style="bodyTheme"
-    :class="{ night: isNight, day: !isNight }"
-    @click="showToolBar = !showToolBar"
-  >
-    <div class="tool-bar" :style="leftBarTheme">
-      <div class="tools">
-        <el-popover
-          placement="right"
-          :width="popupWidth"
-          trigger="click"
-          :show-arrow="false"
-          v-model:visible="popCataVisible"
-          popper-class="pop-cata"
-        >
-          <PopCatalog @getContent="getContent" class="popup" />
-          <template #reference>
-            <div class="tool-icon" :class="{ 'no-point': false }">
-              <div class="iconfont">&#58905;</div>
-              <div class="icon-text">目录</div>
-            </div>
-          </template>
-        </el-popover>
-        <el-popover
-          placement="right"
-          :width="popupWidth"
-          trigger="click"
-          :show-arrow="false"
-          v-model:visible="readSettingsVisible"
-          popper-class="pop-setting"
-        >
-          <read-settings class="popup" />
-          <template #reference>
-            <div class="tool-icon" :class="{ 'no-point': noPoint }">
-              <div class="iconfont">&#58971;</div>
-              <div class="icon-text">设置</div>
-            </div>
-          </template>
-        </el-popover>
-        <div class="tool-icon" @click="toShelf">
-          <div class="iconfont">&#58892;</div>
-          <div class="icon-text">书架</div>
+  <div class="reader" :style="{ background: theme.body, color: theme.text }">
+    <!-- 顶栏 -->
+    <transition name="slide-down">
+      <header v-if="barsVisible" class="topbar" :style="panelStyle" @click.stop>
+        <button class="icon-btn" title="返回书籍" @click="toBook">
+          <el-icon><ArrowLeft /></el-icon>
+        </button>
+        <div class="titles">
+          <div class="book-name ellipsis">{{ store.readingBook.name }}</div>
+          <div class="chapter-name ellipsis">{{ currentChapter?.title }}</div>
         </div>
-        <div class="tool-icon" :class="{ 'no-point': noPoint }" @click="toTop">
-          <div class="iconfont">&#58914;</div>
-          <div class="icon-text">顶部</div>
-        </div>
-        <div
-          class="tool-icon"
-          :class="{ 'no-point': noPoint }"
-          @click="toBottom"
-        >
-          <div class="iconfont">&#58915;</div>
-          <div class="icon-text">底部</div>
-        </div>
+        <button class="text-btn" @click="toShelf">书架</button>
+        <button class="text-btn" @click="toBook">详情</button>
+      </header>
+    </transition>
+
+    <!-- 正文 -->
+    <main
+      class="content-wrap"
+      :style="{ maxWidth: contentWidth }"
+      @click="toggleBars"
+    >
+      <div v-if="!showContent" class="loading">
+        <span class="spinner"></span>
+        <span>正在加载…</span>
       </div>
-    </div>
-    <div class="read-bar" :style="rightBarTheme">
-      <div class="tools">
-        <div
-          class="tool-icon"
-          :class="{ 'no-point': noPoint }"
-          @click="toPreChapter"
-        >
-          <div class="iconfont">&#58920;</div>
-          <span v-if="miniInterface">上一章</span>
-        </div>
-        <div
-          class="tool-icon"
-          :class="{ 'no-point': noPoint }"
-          @click="toNextChapter"
-        >
-          <span v-if="miniInterface">下一章</span>
-          <div class="iconfont">&#58913;</div>
-        </div>
-      </div>
-    </div>
-    <div class="chapter-bar"></div>
-    <div class="chapter" ref="content" :style="chapterTheme">
-      <div class="content">
-        <div class="top-bar" ref="top"></div>
+
+      <template v-else>
         <div
           v-for="data in chapterData"
           :key="data.index"
           :chapterIndex="data.index"
           ref="chapter"
         >
-          <chapter-content
+          <ChapterContent
             ref="chapterRef"
             :chapterIndex="data.index"
             :contents="data.content"
@@ -96,250 +42,317 @@
             :fontSize="fontSize"
             :fontFamily="fontFamily"
             @readedLengthChange="onReadedLengthChange"
-            v-if="showContent"
           />
         </div>
-        <div class="loading" ref="loading"></div>
-        <div class="bottom-bar" ref="bottom"></div>
+
+        <div ref="bottomSentinel" class="load-more">
+          <span v-if="loadingChapter">正在加载下一章…</span>
+          <span v-else-if="hasMore" @click="loadMore">加载下一章</span>
+          <span v-else>已是最后一章</span>
+        </div>
+      </template>
+    </main>
+
+    <!-- 底栏 -->
+    <transition name="slide-up">
+      <footer v-if="barsVisible" class="bottombar" :style="panelStyle" @click.stop>
+        <div class="progress-row">
+          <button class="text-btn" :disabled="chapterIndex <= 0" @click="toPreChapter">
+            上一章
+          </button>
+          <el-slider
+            class="chapter-slider"
+            :model-value="chapterIndex"
+            :min="0"
+            :max="Math.max(0, catalog.length - 1)"
+            :show-tooltip="false"
+            @update:model-value="onSliderChange"
+          />
+          <button
+            class="text-btn"
+            :disabled="chapterIndex >= catalog.length - 1"
+            @click="toNextChapter"
+          >
+            下一章
+          </button>
+        </div>
+
+        <div class="tool-row">
+          <button class="tool" @click="openToc">
+            <el-icon><List /></el-icon>
+            <span>目录</span>
+          </button>
+          <button class="tool" @click="openSettings">
+            <el-icon><Setting /></el-icon>
+            <span>设置</span>
+          </button>
+          <button class="tool" @click="toggleNight">
+            <el-icon><component :is="isNight ? Sunny : Moon" /></el-icon>
+            <span>{{ isNight ? '日间' : '夜间' }}</span>
+          </button>
+          <button class="tool" @click="toTop">
+            <el-icon><Top /></el-icon>
+            <span>顶部</span>
+          </button>
+          <button class="tool" @click="toBottom">
+            <el-icon><Bottom /></el-icon>
+            <span>底部</span>
+          </button>
+        </div>
+
+        <div class="progress-text">
+          {{ progressPercent }}% · {{ chapterIndex + 1 }}/{{ catalog.length }}
+        </div>
+      </footer>
+    </transition>
+
+    <!-- 目录抽屉 -->
+    <el-drawer
+      v-model="tocVisible"
+      class="reader-drawer reader-drawer-toc"
+      direction="btt"
+      size="70%"
+      :with-header="false"
+      :append-to-body="false"
+      :style="drawerStyle"
+    >
+      <div class="drawer-head" :style="panelStyle">
+        <span>目录</span>
+        <span class="muted">共 {{ catalog.length }} 章</span>
       </div>
-    </div>
+      <PopCatalog @getContent="onCatalogSelect" />
+    </el-drawer>
+
+    <!-- 阅读设置抽屉 -->
+    <el-drawer
+      v-model="settingsVisible"
+      class="reader-drawer reader-drawer-settings"
+      direction="btt"
+      size="auto"
+      :with-header="false"
+      :append-to-body="false"
+      :style="drawerStyle"
+    >
+      <div class="drawer-head" :style="panelStyle">
+        <span>阅读设置</span>
+      </div>
+      <ReadSettings />
+    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
-import jump from '@/plugins/jump'
-import settings from '@/config/themeConfig'
-import API from '@api'
-import { useLoading } from '@/hooks/loading'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { useThrottleFn } from '@vueuse/shared'
+import {
+  ArrowLeft,
+  Bottom,
+  List,
+  Moon,
+  Setting,
+  Sunny,
+  Top,
+} from '@element-plus/icons-vue'
+import API from '@api'
+import settings from '@/config/themeConfig'
+import { useBookStore } from '@/store/bookStore'
 import { isNullOrBlank } from '@/utils/utils'
 
-const content = ref()
-// loading spinner
-const { isLoading, loadingWrapper } = useLoading(content, '正在获取信息')
 const store = useBookStore()
+const router = useRouter()
 
 const {
   catalog,
   popCataVisible,
   readSettingsVisible,
-  miniInterface,
   showContent,
   bookProgress,
-  theme,
-  isNight,
 } = storeToRefs(store)
 
-const chapterPos = computed({
-  get: () => store.readingBook.chapterPos,
-  set: value => (store.readingBook.chapterPos = value),
-})
 const chapterIndex = computed({
   get: () => store.readingBook.chapterIndex,
   set: value => (store.readingBook.chapterIndex = value),
 })
-const isSeachBook = computed({
-  get: () => store.readingBook.isSeachBook,
-  set: value => (store.readingBook.isSeachBook = value),
+const chapterPos = computed({
+  get: () => store.readingBook.chapterPos,
+  set: value => (store.readingBook.chapterPos = value),
 })
 
-// 当前阅读书籍readingBook持久化
-watch(
-  () => store.readingBook,
-  book => {
-    // 保存localStorage
-    // localStorage.setItem(book.bookUrl, JSON.stringify(book));
-    // 最近阅读
-    localStorage.setItem('readingRecent', JSON.stringify(book))
-    //保存 sessionStorage
-    sessionStorage.setItem('chapterIndex', book.chapterIndex.toString())
-    sessionStorage.setItem('chapterPos', book.chapterPos.toString())
-  },
-  { deep: 1 },
-)
+const currentChapter = computed(() => catalog.value[chapterIndex.value])
 
-// 无限滚动
-const infiniteLoading = computed(() => store.config.infiniteLoading)
-let scrollObserver: IntersectionObserver | null
-const loading = ref()
-watchEffect(() => {
-  if (!infiniteLoading.value) {
-    scrollObserver?.disconnect()
-  } else {
-    scrollObserver?.observe(loading.value)
-  }
+// ---------- 主题 ----------
+
+const themeIndex = computed(() => {
+  const i = store.theme
+  return i >= 0 && i < settings.themes.length ? i : 0
 })
-const loadMore = () => {
-  const index = chapterData.value.slice(-1)[0].index
-  if (catalog.value.length - 1 > index) {
-    getContent(index + 1, false)
-    store.saveBookProgress() // 保存的是上一章的进度，不是预载的本章进度
-  }
-}
-// IntersectionObserver回调 底部加载
-const onReachBottom = (entries: IntersectionObserverEntry[]) => {
-  if (isLoading.value) return
-  for (const { isIntersecting } of entries) {
-    if (!isIntersecting) return
-    loadMore()
-  }
+const theme = computed(() => settings.themes[themeIndex.value])
+const isNight = computed(() => themeIndex.value === 6)
+
+const panelStyle = computed(() => ({
+  background: theme.value.popup,
+  color: theme.value.text,
+  borderColor: isNight.value ? 'rgba(255,255,255,.08)' : 'rgba(0,0,0,.08)',
+}))
+
+/** 抽屉里复用全局变量，让阅读设置跟随阅读主题而不是界面主题 */
+const drawerStyle = computed(() => ({
+  ...panelStyle.value,
+  '--app-text': theme.value.text,
+  '--app-text-2': theme.value.text,
+  '--app-text-3': theme.value.text,
+  '--app-surface': theme.value.popup,
+  '--app-surface-2': isNight.value ? 'rgba(255,255,255,.07)' : 'rgba(0,0,0,.05)',
+  '--app-border': isNight.value ? 'rgba(255,255,255,.14)' : 'rgba(0,0,0,.1)',
+  '--app-border-strong': isNight.value ? 'rgba(255,255,255,.24)' : 'rgba(0,0,0,.18)',
+  '--app-accent': isNight.value ? '#d4a15c' : '#9c6b30',
+  '--app-accent-soft': isNight.value ? 'rgba(212,161,92,.18)' : 'rgba(156,107,48,.12)',
+}))
+
+const toggleNight = () => {
+  store.config.theme = isNight.value ? 0 : 6
 }
 
-// 字体
-const fontFamily = computed(() => {
-  if (store.config.font >= 0) {
-    return settings.fonts[store.config.font]
-  }
-  return store.config.customFontName
-})
-const fontSize = computed(() => {
-  return store.config.fontSize + 'px'
+// ---------- 布局 ----------
+
+const barsVisible = ref(true)
+const toggleBars = () => (barsVisible.value = !barsVisible.value)
+
+const contentWidth = computed(() => {
+  if (store.miniInterface) return '100%'
+  const width = Math.min(store.config.readWidth, window.innerWidth - 96)
+  return `${Math.max(480, width)}px`
 })
 
-// 主题部分
-const bodyColor = computed(() => settings.themes[theme.value].body)
-const chapterColor = computed(() => settings.themes[theme.value].content)
-const popupColor = computed(() => settings.themes[theme.value].popup)
-
-const readWidth = computed(() => {
-  if (!miniInterface.value) {
-    return store.config.readWidth - 130 + 'px'
-  } else {
-    return window.innerWidth + 'px'
-  }
-})
-const popupWidth = computed(() => {
-  if (!miniInterface.value) {
-    return store.config.readWidth - 33
-  } else {
-    return window.innerWidth - 33
-  }
-})
-const bodyTheme = computed(() => {
-  return {
-    background: bodyColor.value,
-  }
-})
-const chapterTheme = computed(() => {
-  return {
-    background: chapterColor.value,
-    width: readWidth.value,
-  }
-})
-const showToolBar = ref(false)
-const leftBarTheme = computed(() => {
-  return {
-    background: popupColor.value,
-    marginLeft: miniInterface.value
-      ? 0
-      : -(store.config.readWidth / 2 + 68) + 'px',
-    display: miniInterface.value && !showToolBar.value ? 'none' : 'block',
-  }
-})
-const rightBarTheme = computed(() => {
-  return {
-    background: popupColor.value,
-    marginRight: miniInterface.value
-      ? 0
-      : -(store.config.readWidth / 2 + 52) + 'px',
-    display: miniInterface.value && !showToolBar.value ? 'none' : 'block',
-  }
-})
-
-/**
- * pc移动端判断 最大阅读宽度修正
- * 阅读宽度最小为640px 加上工具栏 68px 52px 取较大值 为 776px
- */
 const onResize = () => {
   store.setMiniInterface(window.innerWidth < 776)
-  const width = store.config.readWidth /**包含padding */
-  checkPageWidth(width)
-}
-/** 判断阅读宽度是否超出页面或者低于默认值640 */
-const checkPageWidth = (readWidth: number) => {
-  if (store.miniInterface) return
-  if (readWidth < 640) store.config.readWidth = 640
-  if (readWidth + 2 * 68 > window.innerWidth) store.config.readWidth -= 160
-}
-watch(
-  () => store.config.readWidth,
-  width => checkPageWidth(width),
-)
-// 顶部底部跳转
-const top = ref()
-const bottom = ref()
-const toTop = () => {
-  jump(top.value)
-}
-const toBottom = () => {
-  jump(bottom.value)
 }
 
-// 书架路由切换
-const router = useRouter()
-const toShelf = () => {
-  router.push('/')
+// ---------- 字体 ----------
+
+const fontFamily = computed(() => {
+  if (store.config.font >= 0) return settings.fonts[store.config.font] ?? settings.fonts[0]
+  return store.config.customFontName || 'inherit'
+})
+const fontSize = computed(() => `${store.config.fontSize}px`)
+
+// ---------- 正文加载 ----------
+
+interface ChapterBlock {
+  index: number
+  content: string[]
+  title: string
 }
 
-// 获取章节内容
-const chapterData = ref<{ index: number; content: string[]; title: string }[]>(
-  [],
-)
-const noPoint = ref(true)
-const getContent = (index: number, reloadChapter = true, chapterPos = 0) => {
+const chapterData = ref<ChapterBlock[]>([])
+const loadingChapter = ref(false)
+const chapter = ref<HTMLElement[]>()
+const chapterRef = ref<{ scrollToReadedLength: (pos: number) => void }[]>()
+const bottomSentinel = ref<HTMLElement>()
+
+const hasMore = computed(() => {
+  const last = chapterData.value.slice(-1)[0]
+  if (!last) return false
+  return catalog.value.length - 1 > last.index
+})
+
+const progressPercent = computed(() => {
+  if (catalog.value.length === 0) return 0
+  return Math.round(((chapterIndex.value + 1) / catalog.value.length) * 100)
+})
+
+const getContent = async (
+  index: number,
+  reloadChapter = true,
+  pos = 0,
+) => {
+  const target = catalog.value[index]
+  if (!target) return
+
   if (reloadChapter) {
-    //展示进度条
     store.setShowContent(false)
-    //强制滚回顶层
-    jump(top.value, { duration: 0 })
-    //从目录，按钮切换章节时保存进度 预加载时不保存
-    saveReadingBookProgressToBrowser(index, chapterPos)
+    window.scrollTo({ top: 0 })
+    saveReadingBookProgressToBrowser(index, pos)
     chapterData.value = []
   }
-  const bookUrl = store.readingBook.bookUrl
-  const { title, index: chapterIndex } = catalog.value[index]
 
-  loadingWrapper(
-    API.getBookContent(bookUrl, chapterIndex).then(
-      res => {
-        if (res.data.isSuccess) {
-          const data = res.data.data
-          const content = data.split(/\n+/)
-          chapterData.value.push({ index, content, title })
-          if (reloadChapter) toChapterPos(chapterPos)
-        } else {
-          ElMessage({ message: res.data.errorMsg, type: 'error' })
-          const content = [res.data.errorMsg]
-          chapterData.value.push({ index, content, title })
-        }
-        store.setContentLoading(true)
-        noPoint.value = false
-        store.setShowContent(true)
-        if (!res.data.isSuccess) {
-          throw res.data
-        }
-      },
-      err => {
-        const content = ['获取章节内容失败！']
-        chapterData.value.push({ index, content, title })
-        store.setShowContent(true)
-        throw err
-      },
-    ),
-  )
+  loadingChapter.value = true
+  try {
+    const res = await API.getBookContent(store.readingBook.bookUrl as string, target.index)
+    if (res.data.isSuccess) {
+      chapterData.value.push({
+        index,
+        content: String(res.data.data).split(/\n+/),
+        title: target.title,
+      })
+      if (reloadChapter) toChapterPos(pos)
+    } else {
+      ElMessage.error(res.data.errorMsg)
+      chapterData.value.push({
+        index,
+        content: [res.data.errorMsg || '获取章节内容失败'],
+        title: target.title,
+      })
+    }
+  } catch {
+    chapterData.value.push({
+      index,
+      content: ['获取章节内容失败！'],
+      title: target.title,
+    })
+  } finally {
+    loadingChapter.value = false
+    store.setContentLoading(true)
+    store.setShowContent(true)
+  }
 }
 
-// 章节进度跳转和计算
-const chapter = ref()
-const chapterRef = ref()
 const toChapterPos = (pos: number) => {
   nextTick(() => {
-    if (chapterRef.value.length === 1)
+    if (chapterRef.value?.length === 1) {
       chapterRef.value[0].scrollToReadedLength(pos)
+    }
   })
 }
 
-// 60秒保存一次进度
+// 无限滚动
+const loadMore = () => {
+  const last = chapterData.value.slice(-1)[0]
+  if (!last) return
+  if (catalog.value.length - 1 > last.index) {
+    getContent(last.index + 1, false)
+    store.saveBookProgress()
+  }
+}
+
+let scrollObserver: IntersectionObserver | null = null
+const setupObserver = () => {
+  scrollObserver?.disconnect()
+  scrollObserver = new IntersectionObserver(
+    entries => {
+      if (loadingChapter.value) return
+      if (entries.some(e => e.isIntersecting) && store.config.infiniteLoading) {
+        loadMore()
+      }
+    },
+    { rootMargin: '0px 0px 300px 0px' },
+  )
+  if (bottomSentinel.value) scrollObserver.observe(bottomSentinel.value)
+}
+
+watch(
+  () => store.config.infiniteLoading,
+  () => setupObserver(),
+)
+
+// ---------- 进度 ----------
+
+const saveReadingBookProgressToBrowser = (index: number, pos: number) => {
+  chapterIndex.value = index
+  chapterPos.value = pos
+}
+
 const saveBookProgressThrottle = useThrottleFn(
   () => store.saveBookProgress(),
   60000,
@@ -350,119 +363,106 @@ const onReadedLengthChange = (index: number, pos: number) => {
   saveBookProgressThrottle()
 }
 
-// 文档标题
-watchEffect(() => {
-  document.title = catalog.value[chapterIndex.value]?.title || document.title
+const onVisibilityChange = () => {
+  if (document.visibilityState === 'hidden' && bookProgress.value) {
+    store.saveBookProgress()
+  }
+}
+
+const onSliderChange = (value: number | number[]) => {
+  const index = Array.isArray(value) ? value[0] : value
+  if (index === chapterIndex.value) return
+  getContent(index)
+  store.saveBookProgress()
+}
+
+// ---------- 章节切换 ----------
+
+const toNextChapter = () => {
+  const index = chapterIndex.value + 1
+  if (catalog.value[index]) {
+    getContent(index)
+    store.saveBookProgress()
+  } else {
+    ElMessage.warning('本章是最后一章')
+  }
+}
+
+const toPreChapter = () => {
+  const index = chapterIndex.value - 1
+  if (catalog.value[index]) {
+    getContent(index)
+    store.saveBookProgress()
+  } else {
+    ElMessage.warning('本章是第一章')
+  }
+}
+
+// ---------- 目录 / 设置 ----------
+
+const tocVisible = computed({
+  get: () => popCataVisible.value,
+  set: value => store.setPopCataVisible(value),
 })
 
-// 阅读记录保存浏览器
-const saveReadingBookProgressToBrowser = (index: number, pos: number) => {
-  // 保存pinia
-  chapterIndex.value = index
-  chapterPos.value = pos
+const settingsVisible = computed({
+  get: () => readSettingsVisible.value,
+  set: value => store.setReadSettingsVisible(value),
+})
+
+const openToc = () => {
+  settingsVisible.value = false
+  tocVisible.value = true
 }
 
-// 进度同步
-// 返回导航变化 同步请求会在获取书架前完成
+const openSettings = () => {
+  tocVisible.value = false
+  settingsVisible.value = true
+}
 
-/**
- * VisibilityChange https://developer.mozilla.org/zh-CN/docs/Web/API/Document/visibilitychange_event
- * 监听关闭页面 切换tab 返回桌面 等操作
- * 注意不用监听点击链接导航变化 不对Safari<14.5兼容处理
- **/
-const onVisibilityChange = () => {
-  const _bookProgress = bookProgress.value
-  if (document.visibilityState == 'hidden' && _bookProgress) {
-    store.saveBookProgress()
-  }
+const onCatalogSelect = (index: number) => {
+  tocVisible.value = false
+  getContent(index)
 }
-// 定时同步
 
-// 章节切换
-const toNextChapter = () => {
-  store.setContentLoading(true)
-  const index = chapterIndex.value + 1
-  if (typeof catalog.value[index] !== 'undefined') {
-    ElMessage({
-      message: '下一章',
-      type: 'info',
-    })
-    getContent(index)
-    store.saveBookProgress()
-  } else {
-    ElMessage({
-      message: '本章是最后一章',
-      type: 'error',
-    })
-  }
+// ---------- 导航 ----------
+
+const toShelf = () => router.push('/')
+
+const toBook = () => {
+  router.push({ path: '/book', query: { url: store.readingBook.bookUrl } })
 }
-const toPreChapter = () => {
-  store.setContentLoading(true)
-  const index = chapterIndex.value - 1
-  if (typeof catalog.value[index] !== 'undefined') {
-    ElMessage({
-      message: '上一章',
-      type: 'info',
-    })
-    getContent(index)
-    store.saveBookProgress()
-  } else {
-    ElMessage({
-      message: '本章是第一章',
-      type: 'error',
-    })
-  }
-}
+
+const toTop = () => window.scrollTo({ top: 0, behavior: 'smooth' })
+
+const toBottom = () =>
+  window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' })
+
+// ---------- 键盘 ----------
 
 let canJump = true
-// 监听方向键
 const handleKeyPress = (event: KeyboardEvent) => {
   if (!canJump) return
   switch (event.key) {
     case 'ArrowLeft':
-      event.stopPropagation()
       event.preventDefault()
       toPreChapter()
       break
     case 'ArrowRight':
-      event.stopPropagation()
       event.preventDefault()
       toNextChapter()
       break
     case 'ArrowUp':
-      event.stopPropagation()
       event.preventDefault()
-      if (document.documentElement.scrollTop === 0) {
-        ElMessage.warning('已到达页面顶部')
-      } else {
-        canJump = false
-        jump(0 - document.documentElement.clientHeight + 100, {
-          duration: store.config.jumpDuration,
-          callback: () => (canJump = true),
-        })
-      }
+      window.scrollBy({ top: -window.innerHeight + 100, behavior: 'smooth' })
       break
     case 'ArrowDown':
-      event.stopPropagation()
       event.preventDefault()
-      if (
-        document.documentElement.clientHeight +
-          document.documentElement.scrollTop ===
-        document.documentElement.scrollHeight
-      ) {
-        ElMessage.warning('已到达页面底部')
-      } else {
-        canJump = false
-        jump(document.documentElement.clientHeight - 100, {
-          duration: store.config.jumpDuration,
-          callback: () => (canJump = true),
-        })
-      }
+      window.scrollBy({ top: window.innerHeight - 100, behavior: 'smooth' })
       break
   }
 }
 
-// 阻止默认滚动事件
 const ignoreKeyPress = (event: KeyboardEvent) => {
   if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
     event.preventDefault()
@@ -470,56 +470,54 @@ const ignoreKeyPress = (event: KeyboardEvent) => {
   }
 }
 
+// ---------- 生命周期 ----------
+
 onMounted(async () => {
   await store.loadWebConfig()
-  //获取书籍数据
+
   const bookUrl = sessionStorage.getItem('bookUrl')
   const name = sessionStorage.getItem('bookName')
   const author = sessionStorage.getItem('bookAuthor')
-  const chapterIndex = Number(sessionStorage.getItem('chapterIndex') || 0)
-  const chapterPos = Number(sessionStorage.getItem('chapterPos') || 0)
+  const index = Number(sessionStorage.getItem('chapterIndex') || 0)
+  const pos = Number(sessionStorage.getItem('chapterPos') || 0)
   const isSeachBook = sessionStorage.getItem('isSeachBook') === 'true'
+
   if (isNullOrBlank(bookUrl) || isNullOrBlank(name) || author === null) {
-    ElMessage.warning('书籍信息为空，即将自动返回书架页面...')
-    return setTimeout(toShelf, 500)
+    ElMessage.warning('书籍信息为空，即将返回书架')
+    setTimeout(() => router.replace('/'), 500)
+    return
   }
-  const book: typeof store.readingBook = {
-    // @ts-expect-error: bookUrl name author is NON_Blank string here
-    bookUrl,
-    // @ts-expect-error: bookUrl name author is NON_Blank string here
-    name,
+
+  const book = {
+    bookUrl: bookUrl as string,
+    name: name as string,
     author,
-    chapterIndex,
-    chapterPos,
+    chapterIndex: index,
+    chapterPos: pos,
     isSeachBook,
   }
+
   onResize()
   window.addEventListener('resize', onResize)
-  loadingWrapper(
-    store.loadWebCatalog(book).then(chapters => {
-      store.setReadingBook(book)
-      getContent(chapterIndex, true, chapterPos)
-      window.addEventListener('keyup', handleKeyPress)
-      window.addEventListener('keydown', ignoreKeyPress)
-      // 兼容Safari < 14
-      document.addEventListener('visibilitychange', onVisibilityChange)
-      //监听底部加载
-      scrollObserver = new IntersectionObserver(onReachBottom, {
-        rootMargin: '-100% 0% 20% 0%',
-      })
-      if (infiniteLoading.value === true) scrollObserver.observe(loading.value)
-      //第二次点击同一本书 页面标题不会变化
-      document.title = '...'
-      document.title = (name as string) + ' | ' + chapters[chapterIndex].title
-    }),
-  )
+
+  try {
+    const chapters = await store.loadWebCatalog(book)
+    store.setReadingBook(book)
+    await getContent(index, true, pos)
+    window.addEventListener('keyup', handleKeyPress)
+    window.addEventListener('keydown', ignoreKeyPress)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    setupObserver()
+    document.title = `${name} | ${chapters[index]?.title ?? ''}`
+  } catch {
+    ElMessage.error('获取目录失败')
+  }
 })
 
 onUnmounted(() => {
   window.removeEventListener('keyup', handleKeyPress)
   window.removeEventListener('keydown', ignoreKeyPress)
   window.removeEventListener('resize', onResize)
-  // 兼容Safari < 14
   document.removeEventListener('visibilitychange', onVisibilityChange)
   readSettingsVisible.value = false
   popCataVisible.value = false
@@ -527,244 +525,276 @@ onUnmounted(() => {
   scrollObserver = null
 })
 
+// 阅读的是搜索出来的书、且没有加入书架时，离开前询问
 const addToBookShelfConfirm = async () => {
   const book = store.readingBook
-  // 阅读的是搜索的书籍 并未在书架
-  if (book.isSeachBook === true) {
+  if (book.isSeachBook !== true) return
+  try {
     await ElMessageBox.confirm(`是否将《${book.name}》放入书架？`, '放入书架', {
-      confirmButtonText: '确认',
-      cancelButtonText: '否',
+      confirmButtonText: '放入书架',
+      cancelButtonText: '不放入',
       type: 'info',
-      /*
-        ElMessageBox.confirm默认在触发hashChange事件时自动关闭
-        按下物理返回键时触发hashChange事件
-        使用router.push("/")则不会触发hashChange事件
-        */
       closeOnHashChange: false,
     })
-      .then(() => {
-        //选择是，无动作
-        isSeachBook.value = false
-      })
-      .catch(async () => {
-        //选择否，删除书籍
-        await API.deleteBook(book)
-      })
-      .finally(() => sessionStorage.removeItem('isSeachBook'))
+    book.isSeachBook = false
+  } catch {
+    await API.deleteBook(book)
+  } finally {
+    sessionStorage.removeItem('isSeachBook')
   }
 }
-onBeforeRouteLeave(async (to, from, next) => {
-  console.log('onBeforeRouteLeave')
-  // 弹窗时停止响应按键翻页
+
+onBeforeRouteLeave(async () => {
   window.removeEventListener('keyup', handleKeyPress)
   await addToBookShelfConfirm()
-  next()
+})
+
+// 文档标题
+watchEffect(() => {
+  const title = catalog.value[chapterIndex.value]?.title
+  if (!title) return
+  const book = store.readingBook.name
+  document.title = book ? `${book} | ${title}` : title
 })
 </script>
 
-<style lang="scss" scoped>
-:deep(.pop-setting) {
-  margin-left: 68px;
+<style scoped>
+.reader {
+  min-height: 100vh;
+  padding-bottom: 96px;
+  transition: background 0.2s ease;
+}
+
+/* ---------- 顶栏 / 底栏 ---------- */
+
+.topbar {
+  position: fixed;
   top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 56px;
+  padding: 0 12px;
+  padding-top: env(safe-area-inset-top);
+  border-bottom: 1px solid transparent;
+  backdrop-filter: blur(8px);
 }
 
-:deep(.pop-cata) {
-  margin-left: 10px;
+.icon-btn,
+.text-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 13px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  opacity: 0.85;
 }
 
-.chapter-wrapper {
-  padding: 0 4%;
-
-  overflow-x: hidden;
-
-  :deep(.no-point) {
-    pointer-events: none;
-  }
-
-  .tool-bar {
-    position: fixed;
-    top: 0;
-    left: 50%;
-    z-index: 100;
-
-    .tools {
-      display: flex;
-      flex-direction: column;
-
-      .tool-icon {
-        font-size: 18px;
-        width: 58px;
-        height: 48px;
-        text-align: center;
-        padding-top: 12px;
-        cursor: pointer;
-        outline: none;
-
-        .iconfont {
-          font-family: iconfont;
-          width: 16px;
-          height: 16px;
-          font-size: 16px;
-          margin: 0 auto 6px;
-        }
-
-        .icon-text {
-          font-size: 12px;
-        }
-      }
-    }
-  }
-
-  .read-bar {
-    position: fixed;
-    bottom: 0;
-    right: 50%;
-    z-index: 100;
-
-    .tools {
-      display: flex;
-      flex-direction: column;
-
-      .tool-icon {
-        font-size: 18px;
-        width: 42px;
-        height: 31px;
-        padding-top: 12px;
-        text-align: center;
-        align-items: center;
-        cursor: pointer;
-        outline: none;
-        margin-top: -1px;
-
-        .iconfont {
-          font-family: iconfont;
-          width: 16px;
-          height: 16px;
-          font-size: 16px;
-          margin: 0 auto 6px;
-        }
-      }
-    }
-  }
-
-  .chapter {
-    font-family: 'Microsoft YaHei', PingFangSC-Regular, HelveticaNeue-Light,
-      'Helvetica Neue Light', sans-serif;
-    text-align: left;
-    padding: 0 65px;
-    min-height: 100vh;
-    width: 670px;
-    margin: 0 auto;
-
-    .content {
-      font-size: 18px;
-      line-height: 1.8;
-      font-family: 'Microsoft YaHei', PingFangSC-Regular, HelveticaNeue-Light,
-        'Helvetica Neue Light', sans-serif;
-
-      .bottom-bar,
-      .top-bar {
-        height: 64px;
-      }
-    }
-  }
+.icon-btn:hover,
+.text-btn:hover {
+  background: rgba(128, 128, 128, 0.14);
+  opacity: 1;
 }
 
-.day {
-  :deep(.popup) {
-    box-shadow:
-      0 2px 4px rgba(0, 0, 0, 0.12),
-      0 0 6px rgba(0, 0, 0, 0.04);
-  }
-
-  :deep(.tool-icon) {
-    border: 1px solid rgba(0, 0, 0, 0.1);
-    margin-top: -1px;
-    color: #000;
-
-    .icon-text {
-      color: rgba(0, 0, 0, 0.4);
-    }
-  }
-
-  :deep(.chapter) {
-    border: 1px solid #d8d8d8;
-    color: #262626;
-  }
+.text-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
-.night {
-  :deep(.popup) {
-    box-shadow:
-      0 2px 4px rgba(0, 0, 0, 0.48),
-      0 0 6px rgba(0, 0, 0, 0.16);
-  }
+.titles {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  line-height: 1.25;
+}
 
-  :deep(.tool-icon) {
-    border: 1px solid #444;
-    margin-top: -1px;
-    color: #666;
+.book-name {
+  font-size: 14px;
+  font-weight: 600;
+}
 
-    .icon-text {
-      color: #666;
-    }
-  }
+.chapter-name {
+  font-size: 12px;
+  opacity: 0.7;
+}
 
-  :deep(.chapter) {
-    border: 1px solid #444;
-    color: #666;
-  }
+.bottombar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  padding: 8px 16px calc(8px + env(safe-area-inset-bottom));
+  border-top: 1px solid transparent;
+  backdrop-filter: blur(8px);
+}
 
-  :deep(.popper__arrow) {
-    background: #666;
+.progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chapter-slider {
+  flex: 1;
+}
+
+.progress-row :deep(.el-slider__runway) {
+  margin: 0;
+}
+
+.tool-row {
+  display: flex;
+  justify-content: space-around;
+  margin-top: 4px;
+}
+
+.tool {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 4px 10px;
+  border-radius: 8px;
+  opacity: 0.85;
+}
+
+.tool:hover {
+  background: rgba(128, 128, 128, 0.14);
+  opacity: 1;
+}
+
+.progress-text {
+  margin-top: 2px;
+  text-align: center;
+  font-size: 11px;
+  opacity: 0.55;
+}
+
+/* ---------- 正文 ---------- */
+
+.content-wrap {
+  margin: 0 auto;
+  padding: 72px 24px 24px;
+  min-height: 100vh;
+  cursor: pointer;
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 120px 0;
+  font-size: 13px;
+  opacity: 0.6;
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 
-@media screen and (max-width: 776px) {
-  .chapter-wrapper {
-    padding: 0;
+.load-more {
+  padding: 32px 0 48px;
+  text-align: center;
+  font-size: 12px;
+  opacity: 0.5;
+}
 
-    .tool-bar {
-      left: 0;
-      width: 100vw;
-      margin-left: 0 !important;
+.load-more span[role],
+.load-more span {
+  cursor: pointer;
+}
 
-      .tools {
-        flex-direction: row;
-        justify-content: space-between;
+/* ---------- 抽屉 ---------- */
 
-        .tool-icon {
-          border: none;
-        }
-      }
-    }
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.16);
+}
 
-    .read-bar {
-      right: 0;
-      width: 100vw;
-      margin-right: 0 !important;
+.reader-drawer-toc :deep(.el-drawer__body) {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
 
-      .tools {
-        flex-direction: row;
-        justify-content: space-between;
-        padding: 0 15px;
+.reader-drawer-settings :deep(.el-drawer__body) {
+  padding: 0;
+  max-height: 76vh;
+  overflow: auto;
+}
 
-        .tool-icon {
-          border: none;
-          width: auto;
+/* ---------- 动画 ---------- */
 
-          .iconfont {
-            display: inline-block;
-          }
-        }
-      }
-    }
+.slide-down-enter-active,
+.slide-down-leave-active,
+.slide-up-enter-active,
+.slide-up-leave-active {
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
 
-    .chapter {
-      width: 100vw !important;
-      padding: 0 20px;
-      box-sizing: border-box;
-    }
+.slide-down-enter-from,
+.slide-down-leave-to {
+  transform: translateY(-100%);
+  opacity: 0;
+}
+
+.slide-up-enter-from,
+.slide-up-leave-to {
+  transform: translateY(100%);
+  opacity: 0;
+}
+
+@media (max-width: 767px) {
+  .content-wrap {
+    padding: 64px 20px 24px;
   }
+
+  .text-btn {
+    font-size: 12px;
+    padding: 6px;
+  }
+}
+</style>
+
+<style>
+/* 抽屉被 teleport 到 body 时也要保持阅读主题 */
+.reader-drawer {
+  background: var(--app-surface);
+  color: var(--app-text);
+}
+
+.reader-drawer .el-drawer__body {
+  padding: 0;
 }
 </style>

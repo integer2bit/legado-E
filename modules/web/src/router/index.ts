@@ -21,6 +21,12 @@ const router = createRouter({
           meta: { title: '书籍详情' },
         },
         {
+          path: 'rules',
+          name: 'rules',
+          component: () => import('@/views/RulesView.vue'),
+          meta: { title: '替换规则' },
+        },
+        {
           path: 'settings',
           name: 'settings',
           component: () => import('@/views/SettingsView.vue'),

@@ -65,6 +65,7 @@ import {
   Reading,
   Setting,
   Sunny,
+  Tools,
 } from '@element-plus/icons-vue'
 import { useConnectionStore } from '@/store/connectionStore'
 import { uiThemeLabel, useUiTheme } from '@/composables/useUiTheme'
@@ -82,6 +83,7 @@ const navItems = [
   { name: 'shelf', label: '书架', to: '/', icon: Reading },
   { name: 'book-home', label: '书源', to: '/bookSource', icon: Document },
   { name: 'rss-home', label: '订阅', to: '/rssSource', icon: Notebook },
+  { name: 'rules', label: '规则', to: '/rules', icon: Tools },
   { name: 'settings', label: '我的', to: '/settings', icon: Setting },
 ] as const
 

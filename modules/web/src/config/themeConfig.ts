@@ -1,65 +1,38 @@
-import body_0 from '../assets/imgs/themes/body_0.png'
-import content_0 from '../assets/imgs/themes/content_0.png'
-import popup_0 from '../assets/imgs/themes/popup_0.png'
-import body_1 from '../assets/imgs/themes/body_1.png'
-import content_1 from '../assets/imgs/themes/content_1.png'
-import popup_1 from '../assets/imgs/themes/popup_1.png'
-import body_2 from '../assets/imgs/themes/body_2.png'
-import content_2 from '../assets/imgs/themes/content_2.png'
-import popup_2 from '../assets/imgs/themes/popup_2.png'
-import body_3 from '../assets/imgs/themes/body_3.png'
-import content_3 from '../assets/imgs/themes/content_3.png'
-import popup_3 from '../assets/imgs/themes/popup_3.png'
-import body_5 from '../assets/imgs/themes/body_5.png'
-import content_5 from '../assets/imgs/themes/content_5.png'
-import popup_5 from '../assets/imgs/themes/popup_5.png'
-import body_6 from '../assets/imgs/themes/body_6.png'
-import content_6 from '../assets/imgs/themes/content_6.png'
-import popup_6 from '../assets/imgs/themes/popup_6.png'
+/**
+ * 阅读界面主题与字体
+ *
+ * 配色参考 kukume/legado-web 的阅读主题；索引与 App 端 webReadConfig.theme 保持一致：
+ * 0-5 为浅色主题，6 为夜间（store.isNight 判断 theme === 6）。
+ */
+
+export interface ReaderTheme {
+  key: string
+  name: string
+  /** 阅读页外层背景 */
+  body: string
+  /** 正文区域背景 */
+  content: string
+  /** 顶栏 / 底栏 / 抽屉背景 */
+  popup: string
+  /** 正文与面板文字颜色 */
+  text: string
+}
+
 const settings = {
   themes: [
-    {
-      body: '#ede7da url(' + body_0 + ') repeat',
-      content: '#ede7da url(' + content_0 + ') repeat',
-      popup: '#ede7da url(' + popup_0 + ') repeat',
-    },
-    {
-      body: '#ede7da url(' + body_1 + ') repeat',
-      content: '#ede7da url(' + content_1 + ') repeat',
-      popup: '#ede7da url(' + popup_1 + ') repeat',
-    },
-    {
-      body: '#ede7da url(' + body_2 + ') repeat',
-      content: '#ede7da url(' + content_2 + ') repeat',
-      popup: '#ede7da url(' + popup_2 + ') repeat',
-    },
-    {
-      body: '#ede7da url(' + body_3 + ') repeat',
-      content: '#ede7da url(' + content_3 + ') repeat',
-      popup: '#ede7da url(' + popup_3 + ') repeat',
-    },
-    {
-      body: '#ebcece repeat',
-      content: '#f5e4e4 repeat',
-      popup: '#faeceb repeat',
-    },
-    {
-      body: '#ede7da url(' + body_5 + ') repeat',
-      content: '#ede7da url(' + content_5 + ') repeat',
-      popup: '#ede7da url(' + popup_5 + ') repeat',
-    },
-    {
-      body: '#ede7da url(' + body_6 + ') repeat',
-      content: '#ede7da url(' + content_6 + ') repeat',
-      popup: '#ede7da url(' + popup_6 + ') repeat',
-    },
-  ],
+    { key: 'paper', name: '羊皮纸', body: '#f3ead7', content: '#f3ead7', popup: '#fbf6ea', text: '#3b3226' },
+    { key: 'white', name: '白色', body: '#ffffff', content: '#ffffff', popup: '#f7f7f7', text: '#222222' },
+    { key: 'green', name: '护眼', body: '#cfe6cf', content: '#cfe6cf', popup: '#e3f1e3', text: '#233423' },
+    { key: 'blue', name: '浅蓝', body: '#dce9f5', content: '#dce9f5', popup: '#ebf3fa', text: '#1f2d3a' },
+    { key: 'gray', name: '雾灰', body: '#3a3a3c', content: '#3a3a3c', popup: '#48484b', text: '#d8d8d8' },
+    { key: 'cream', name: '米黄', body: '#f6f1e7', content: '#f6f1e7', popup: '#fffdf8', text: '#2b2419' },
+    { key: 'night', name: '夜间', body: '#141414', content: '#141414', popup: '#1f1f1f', text: '#8f8a80' },
+  ] as ReaderTheme[],
   fonts: [
     'Microsoft YaHei, PingFangSC-Regular, HelveticaNeue-Light, Helvetica Neue Light, sans-serif',
-
     'PingFangSC-Regular, -apple-system, Simsun',
-
     'Kaiti',
   ],
 }
+
 export default settings

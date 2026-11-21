@@ -22,7 +22,9 @@
 Element Plus 的 CSS 变量在 `src/assets/theme.css` 里统一映射到上面这套 token，
 所以 `el-button` / `el-input` / `el-dialog` 等组件会自动跟随主题。
 
-## 已完成（第一阶段）
+## 已完成
+
+### 第一阶段：书架与整体框架
 
 - `assets/theme.css`：设计 token + Element Plus 变量映射 + 深色模式
 - `composables/useUiTheme.ts`：界面主题（跟随系统 / 浅色 / 深色，独立于阅读正文主题）
@@ -39,6 +41,20 @@ Element Plus 的 CSS 变量在 `src/assets/theme.css` 里统一映射到上面�
 - `api/api.ts`：新增 `refreshToc`（对应 App 的 `refreshToc` 接口）
 - `store/bookStore.ts`：新增 `reloadBookShelf()`（加入 / 删除书籍后强制刷新）
 - `AssetsWeb.kt`：补全 MIME（woff2 / svg / webp / wasm / json …）并加长缓存头
+
+### 第二阶段：阅读页、书源页、规则页
+
+- `views/BookChapter.vue`：重写为 kukume 风格
+  - 顶栏（返回 / 书名 + 章节 / 书架 / 详情）、底栏（章节进度条、上一章 / 下一章、目录 / 设置 / 夜间 / 顶部 / 底部）
+  - 点击正文呼出 / 收起上下栏
+  - 目录、阅读设置改为底部抽屉，复用 `PopCatalog`、`ReadSettings`
+  - 正文宽度、字号、行距、段距、字距、无限加载、键盘翻页、进度同步等原有逻辑保留
+- `config/themeConfig.ts`：阅读主题换成 kukume 的 6 套配色 + 米黄，索引仍为 0–6（6 = 夜间，兼容 `store.isNight`）
+- `components/ReadSettings.vue`：重写为滑杆式设置面板，主题色块、字体、字号、行距、段距、字距、页面宽度、翻页速度、无限加载
+- `components/PopCatalog.vue` / `CatalogItem.vue`：适配抽屉，当前章节高亮
+- `views/RulesView.vue`：新增替换规则页（列表、搜索、启用开关、新增 / 编辑 / 删除、测试替换）
+- `views/SourceEditor.vue`：加顶部栏（返回书架、标题、源数量），适配移动端；移除 `useDark()` 避免和界面主题冲突
+- `AppLayout` 导航新增「规则」
 
 ## 开发
 
@@ -78,11 +94,10 @@ CI 里的 `pnpm build` 行为不变（仍由 `GITHUB_ENV` 判断是否复制）�
 
 ## 后续计划
 
-1. 阅读页外壳：顶栏 + 底栏 + 底部抽屉（目录 / 设置），复用现有 `PopCatalog`、`ReadSettings`
-2. 阅读主题对齐 kukume 的 6 套配色（保留 `webReadConfig.theme` 数字索引，兼容 App 端）
-3. 书源 / 订阅源页套 `AppLayout`，列表改成卡片 / 紧凑表格
-4. 替换规则页（接口已存在：`getReplaceRules` / `saveReplaceRule` / `deleteReplaceRule` / `testReplaceRule`）
-5. 可选：加一个 `getBookGroups` 端点（约 10 行）以支持分组 Tab
+1. 书源 / 订阅源列表改成卡片 / 紧凑表格（当前仍为原有虚拟列表样式）
+2. 书源编辑表单按 kukume 的分组折叠样式重排
+3. 可选：加一个 `getBookGroups` 端点（约 10 行）以支持书架分组 Tab
+4. 可选：书籍详情页的「刷新详情」「换源」需要新增 App 接口
 
 ## 已知限制
 

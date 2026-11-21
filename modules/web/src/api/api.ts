@@ -93,6 +93,20 @@ const refreshToc = (/** @type {string} */ bookUrl: string) =>
     'refreshToc?url=' + encodeURIComponent(bookUrl),
   )
 
+/** 替换规则：data 是 JSON 字符串（App 端 GSON 序列化后的数组） */
+const getReplaceRules = () =>
+  ajax.get<LeagdoApiResponse<string>>('getReplaceRules')
+
+const saveReplaceRule = (rule: unknown) =>
+  ajax.post<LeagdoApiResponse<string>>('saveReplaceRule', rule)
+
+const deleteReplaceRule = (rule: unknown) =>
+  ajax.post<LeagdoApiResponse<string>>('deleteReplaceRule', rule)
+
+/** 测试替换规则：{ rule, text } */
+const testReplaceRule = (payload: { rule: unknown; text: string }) =>
+  ajax.post<LeagdoApiResponse<string>>('testReplaceRule', payload)
+
 // webSocket
 const search = (
   searchKey: string,
@@ -218,6 +232,11 @@ export default {
   getChapterList,
   getBookContent,
   refreshToc,
+
+  getReplaceRules,
+  saveReplaceRule,
+  deleteReplaceRule,
+  testReplaceRule,
   search,
   saveBook,
   deleteBook,

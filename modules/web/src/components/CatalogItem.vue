@@ -11,6 +11,7 @@
     </div>
   </div>
 </template>
+
 <script setup lang="ts">
 import type { BookChapter } from '@/book'
 
@@ -21,11 +22,9 @@ const props = defineProps<{
   currentChapterIndex: number
 }>()
 
-const isSelected = (idx: number) => {
-  return idx == props.currentChapterIndex
-}
+const isSelected = (idx: number) => idx === props.currentChapterIndex
 
-// PC端 一个虚拟列表中有两个章节
+// PC 端一个虚拟列表项里有两章
 const catas = computed(() => {
   const source = props.source
   if ('catas' in source) return source.catas
@@ -33,19 +32,24 @@ const catas = computed(() => {
 })
 </script>
 
-<style lang="scss" scoped>
-.selected {
-  color: #eb4259;
-}
+<style scoped>
 .wrapper {
   display: flex;
+  gap: 16px;
+  height: 100%;
+}
 
-  .cata-text {
-    width: 100%;
-    margin-right: 26px;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
+.cata-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.cata-text.selected {
+  color: var(--app-accent);
+  font-weight: 600;
 }
 </style>

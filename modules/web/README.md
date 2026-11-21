@@ -3,6 +3,7 @@
 ## 路由
 * http://localhost:8080/ 书架
 * http://localhost:8080/#/book 书籍详情
+* http://localhost:8080/#/rules 替换规则
 * http://localhost:8080/#/settings 我的
 * http://localhost:8080/#/bookSource 书源编辑
 * http://localhost:8080/#/rssSource 订阅源编辑
