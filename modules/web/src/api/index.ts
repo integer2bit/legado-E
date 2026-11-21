@@ -8,13 +8,13 @@ import API, {
 } from './api'
 import ajax from './axios'
 import { validatorHttpUrl } from '@/utils/utils'
+import { useConnectionStore } from '@/store/connectionStore'
 
-import { createApp } from 'vue'
-import App from '@/App.vue'
-import store, { useConnectionStore } from '@/store'
-
-createApp(App).use(store)
-const connectionStore = useConnectionStore()
+/**
+ * 连接状态放到 pinia 里。这里不在模块顶层调用 useConnectionStore()，
+ * 避免 store 初始化顺序造成的循环依赖（store/bookStore -> @api -> store）。
+ */
+const connection = () => useConnectionStore()
 
 const LeagdoApiResponseKeys: string[] = Array.of('isSuccess', 'errorMsg')
 
@@ -43,8 +43,8 @@ const responseCheckInterceptor = (resp: AxiosResponse) => {
     notification.warning({ message: '后端返回内容格式错误', grouping: true })
     throw new Error()
   }
-  connectionStore.setConnectType('primary')
-  connectionStore.setConnectStatus('已连接 ' + legado_http_entry_point)
+  connection().setConnectType('primary')
+  connection().setConnectStatus('已连接 ' + legado_http_entry_point)
   return resp
 }
 
@@ -53,8 +53,8 @@ const axiosErrorInterceptor = (err: unknown) => {
     message: '后端连接失败，请检查阅读WEB服务或者设置其它可用链接',
     grouping: true,
   })
-  connectionStore.setConnectType('danger')
-  connectionStore.setConnectStatus('连接异常')
+  connection().setConnectType('danger')
+  connection().setConnectStatus('连接异常')
   throw err
 }
 // http全局
@@ -62,8 +62,8 @@ ajax.interceptors.response.use(responseCheckInterceptor, axiosErrorInterceptor)
 // websocket
 setWebsocketOnError(axiosErrorInterceptor)
 setWebsocketOnMessage(() => {
-  connectionStore.setConnectType('primary')
-  connectionStore.setConnectStatus('已连接 ' + legado_http_entry_point)
+  connection().setConnectType('primary')
+  connection().setConnectStatus('已连接 ' + legado_http_entry_point)
 })
 /**
  * 按照阅读的默认规则 解析阅读HTTP WebSocket API入口地址

@@ -104,6 +104,25 @@ export const useBookStore = defineStore('book', {
         return await fetchBookshellf_promise
       }
     },
+    /** 强制从后端刷新书架并等待结果（加入 / 删除书籍后使用） */
+    async reloadBookShelf(): Promise<Book[]> {
+      const resp = await API.getBookShelf()
+      const { isSuccess, data, errorMsg } = resp.data
+      if (isSuccess === true) {
+        this.shelf = data.sort((a, b) => {
+          const x = a['durChapterTime'] || 0
+          const y = b['durChapterTime'] || 0
+          return y - x
+        })
+        return this.shelf
+      }
+      if (errorMsg?.includes('还没有添加小说')) {
+        this.shelf = []
+        return this.shelf
+      }
+      ElMessage.error(errorMsg ?? '后端返回格式错误！')
+      return this.shelf
+    },
     /** 从后端加载书籍目录，优先返回内存缓存 */
     async loadWebCatalog(
       book: typeof this.readingBook,

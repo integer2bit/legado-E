@@ -1,488 +1,675 @@
 <template>
-  <div :class="{ 'index-wrapper': true, night: isNight, day: !isNight }">
-    <div class="navigation-wrapper">
-      <div class="navigation-title-wrapper">
-        <div class="navigation-title">阅读</div>
-        <div class="navigation-sub-title">清风不识字，何故乱翻书</div>
-      </div>
-      <div class="search-wrapper">
+  <div class="shelf page">
+    <header class="page-header">
+      <h2>
+        书架
+        <span class="count">{{ store.shelf.length }}</span>
+      </h2>
+
+      <div class="actions">
         <el-input
-          placeholder="搜索书籍，在线书籍自动加入书架"
-          v-model="searchWord"
-          class="search-input"
-          :prefix-icon="SearchIcon"
-          @keyup.enter="searchBook"
+          v-model="keyword"
+          class="search"
+          placeholder="搜索书架，回车在线搜索"
+          clearable
+          @keyup.enter="onSearch"
+          @clear="onClear"
         >
+          <template #prefix>
+            <el-icon><Search /></el-icon>
+          </template>
         </el-input>
-      </div>
-      <div class="bottom-wrapper">
-        <div class="recent-wrapper">
-          <div class="recent-title">最近阅读</div>
-          <div class="reading-recent">
-            <el-tag
-              :type="
-                readingRecent.name == '尚无阅读记录' ? 'warning' : 'primary'
-              "
-              class="recent-book"
-              size="large"
-              @click="
-                toDetail(
-                  readingRecent.bookUrl,
-                  readingRecent.name,
-                  readingRecent.author,
-                  readingRecent.chapterIndex,
-                  readingRecent.chapterPos,
-                  readingRecent.isSeachBook,
-                  true,
-                )
-              "
-              :class="{ 'no-point': readingRecent.bookUrl == '' }"
-            >
-              {{ readingRecent.name }}
-            </el-tag>
-          </div>
-        </div>
-        <div class="setting-wrapper">
-          <div class="setting-title">基本设定</div>
-          <div class="setting-item">
-            <el-tag
-              :type="connectType"
-              size="large"
-              class="setting-connect"
-              :class="{ 'no-point': newConnect }"
-              @click="setLegadoRetmoteUrl"
-            >
-              {{ connectStatus }}
-            </el-tag>
-          </div>
-        </div>
-      </div>
-      <div class="bottom-icons">
-        <a
-          href="https://github.com/gedoor/legado_web_bookshelf"
-          target="_blank"
+
+        <el-button
+          :icon="Refresh"
+          :loading="refreshing"
+          :disabled="searchMode || store.shelf.length === 0"
+          @click="refreshAll"
         >
-          <div class="bottom-icon">
-            <img :src="githubUrl" alt="" />
-          </div>
-        </a>
+          {{ refreshing ? `${refreshDone}/${refreshTotal}` : '刷新' }}
+        </el-button>
+
+        <el-button :icon="Upload" @click="openUpload">传书</el-button>
+
+        <div class="view-switch">
+          <button :class="{ on: view === 'grid' }" title="网格" @click="setView('grid')">
+            <el-icon><Grid /></el-icon>
+          </button>
+          <button :class="{ on: view === 'list' }" title="列表" @click="setView('list')">
+            <el-icon><List /></el-icon>
+          </button>
+        </div>
+
+        <el-dropdown trigger="click" @command="setSort">
+          <el-button :icon="Sort">{{ sortLabel }}</el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-for="option in sortOptions"
+                :key="option.value"
+                :command="option.value"
+                :class="{ 'is-active': sort === option.value }"
+              >
+                {{ option.label }}
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+
+        <el-button :type="selecting ? 'primary' : 'default'" @click="toggleSelecting">
+          {{ selecting ? '完成' : '管理' }}
+        </el-button>
+      </div>
+    </header>
+
+    <div v-if="searchMode" class="search-tip">
+      <span>
+        在线搜索「{{ lastKeyword }}」
+        <i v-if="searching" class="loading-dot"></i>
+        <template v-else>· {{ store.searchBooks.length }} 本</template>
+      </span>
+      <el-button link type="primary" @click="onClear">返回书架</el-button>
+    </div>
+
+    <section
+      v-if="!searchMode && !selecting && recentBook"
+      class="continue card"
+      @click="continueReading"
+    >
+      <div class="continue-cover">
+        <img :src="recentCover" alt="" @error.once="onRecentCoverError" />
+      </div>
+      <div class="continue-info">
+        <div class="continue-label">继续阅读</div>
+        <div class="continue-name ellipsis">{{ recentBook.name }}</div>
+        <div class="continue-sub ellipsis">
+          {{ recentChapterTitle || '上次读到' }}
+          <template v-if="recentPercent > 0"> · {{ recentPercent }}%</template>
+        </div>
+      </div>
+      <el-icon class="continue-arrow"><ArrowRight /></el-icon>
+    </section>
+
+    <div v-if="loading" class="shelf-grid grid">
+      <div v-for="i in 12" :key="i" class="skeleton-card">
+        <div class="skeleton-cover"></div>
+        <div class="skeleton-line"></div>
+        <div class="skeleton-line short"></div>
       </div>
     </div>
-    <div class="shelf-wrapper" ref="shelfWrapper">
-      <book-items
-        :books="books"
-        @bookClick="handleBookClick"
-        :isSearch="isSearching"
-      ></book-items>
+
+    <div v-else-if="shown.length === 0" class="empty">
+      <el-empty
+        :description="
+          searchMode ? (searching ? '正在搜索…' : '没有搜索到书籍') : '书架还是空的'
+        "
+      >
+        <el-button v-if="!searchMode" type="primary" @click="openUpload">
+          上传本地书籍
+        </el-button>
+        <el-button v-else @click="onClear">返回书架</el-button>
+      </el-empty>
+    </div>
+
+    <div v-else class="shelf-grid" :class="view">
+      <BookCard
+        v-for="book in shown"
+        :key="book.bookUrl"
+        :book="book"
+        :is-search="searchMode"
+        :view="view"
+        :selecting="selecting"
+        :selected="selected.has(book.bookUrl)"
+        @click="onBookClick(book)"
+        @select="toggleSelect(book)"
+      />
+    </div>
+
+    <div v-if="selecting" class="batch-bar">
+      <span>已选 {{ selected.size }} 本</span>
+      <div class="batch-actions">
+        <el-button size="small" @click="selectAll">全选</el-button>
+        <el-button
+          size="small"
+          type="danger"
+          :disabled="selected.size === 0"
+          @click="deleteSelected"
+        >
+          删除
+        </el-button>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import '@/assets/bookshelf.css'
-import '@/assets/fonts/shelffont.css'
-import { useBookStore } from '@/store'
-import githubUrl from '@/assets/imgs/github.png'
-import { useLoading } from '@/hooks/loading'
-import { Search as SearchIcon } from '@element-plus/icons-vue'
-import { baseURL_localStorage_key } from '@/api/axios'
-import API, {
-  legado_http_entry_point,
-  parseLeagdoHttpUrlWithDefault,
-  setApiEntryPoint,
-} from '@api'
-import { validatorHttpUrl } from '@/utils/utils'
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import {
+  ArrowRight,
+  Grid,
+  List,
+  Refresh,
+  Search,
+  Sort,
+  Upload,
+} from '@element-plus/icons-vue'
+import API from '@api'
 import type { Book, SeachBook } from '@/book'
-import type { webReadConfig } from '@/web'
+import BookCard from '@/components/BookCard.vue'
+import { useBookStore } from '@/store/bookStore'
+import { openBook, readRecent } from '@/utils/openBook'
 
+type SortMode = 'read' | 'update' | 'name' | 'manual'
+type ViewMode = 'grid' | 'list'
+
+const SORT_KEY = 'legado_shelf_sort'
+const VIEW_KEY = 'legado_shelf_view'
+
+const router = useRouter()
 const store = useBookStore()
-const isNight = computed(() => store.isNight)
 
-/** shortcuts of `store.setConfig` */
-const applyReadConfig = (config?: webReadConfig) => {
-  try {
-    if (config !== undefined) store.setConfig(config)
-  } catch {
-    ElMessage.info('阅读界面配置解析错误')
+const loading = ref(true)
+const keyword = ref('')
+const lastKeyword = ref('')
+const searchMode = ref(false)
+const searching = ref(false)
+
+const sort = ref<SortMode>(
+  (localStorage.getItem(SORT_KEY) as SortMode) || 'read',
+)
+const view = ref<ViewMode>(
+  (localStorage.getItem(VIEW_KEY) as ViewMode) || 'grid',
+)
+
+const sortOptions: { label: string; value: SortMode }[] = [
+  { label: '最近阅读', value: 'read' },
+  { label: '最近更新', value: 'update' },
+  { label: '书名', value: 'name' },
+  { label: '手动排序', value: 'manual' },
+]
+
+const sortLabel = computed(
+  () => sortOptions.find(o => o.value === sort.value)?.label ?? '排序',
+)
+
+const collator = new Intl.Collator('zh-Hans-CN')
+
+function sortBooks(list: Book[]) {
+  const arr = [...list]
+  switch (sort.value) {
+    case 'update':
+      return arr.sort(
+        (a, b) => (b.latestChapterTime || 0) - (a.latestChapterTime || 0),
+      )
+    case 'name':
+      return arr.sort((a, b) => collator.compare(a.name, b.name))
+    case 'manual':
+      return arr.sort(
+        (a, b) => a.order - b.order || b.durChapterTime - a.durChapterTime,
+      )
+    default:
+      return arr.sort((a, b) => (b.durChapterTime || 0) - (a.durChapterTime || 0))
   }
 }
 
-const readingRecent = ref<typeof store.readingBook>({
-  name: '尚无阅读记录',
-  author: '',
-  bookUrl: '',
-  chapterIndex: 0,
-  chapterPos: 0,
-  isSeachBook: false,
+const shown = computed<Array<Book | SeachBook>>(() => {
+  if (searchMode.value) return store.searchBooks
+  const k = keyword.value.trim()
+  const list = k
+    ? store.shelf.filter(
+        b => b.name.includes(k) || (b.author ?? '').includes(k),
+      )
+    : store.shelf
+  return sortBooks(list)
 })
 
-const shelfWrapper = ref<HTMLElement>()
-//const shelfWrapper = useTemplateRef<HTMLElement>("shelfWrapper")
-const { showLoading, closeLoading, loadingWrapper, isLoading } = useLoading(
-  shelfWrapper,
-  '正在获取书籍信息',
+const setView = (v: ViewMode) => {
+  view.value = v
+  try {
+    localStorage.setItem(VIEW_KEY, v)
+  } catch {
+    /* ignore */
+  }
+}
+
+const setSort = (v: SortMode) => {
+  sort.value = v
+  try {
+    localStorage.setItem(SORT_KEY, v)
+  } catch {
+    /* ignore */
+  }
+}
+
+// ---------- 继续阅读 ----------
+
+const recent = readRecent()
+
+const recentBook = computed(() => {
+  if (!recent) return null
+  return store.shelf.find(b => b.bookUrl === recent.bookUrl) ?? null
+})
+
+const recentChapterTitle = computed(
+  () => recentBook.value?.durChapterTitle || '',
 )
 
-// 书架书籍和在线书籍搜索
-const books = shallowRef<Book[] | SeachBook[]>([])
-const shelf = computed(() => store.shelf)
-const searchWord = ref('')
-const isSearching = ref(false)
-watchEffect(() => {
-  if (isSearching.value && searchWord.value != '') return
-  isSearching.value = false
-  books.value = []
-  if (searchWord.value == '') {
-    books.value = shelf.value
-    return
-  }
-  books.value = shelf.value.filter(book => {
-    return (
-      book.name.includes(searchWord.value) ||
-      book.author.includes(searchWord.value)
-    )
-  })
+const recentPercent = computed(() => {
+  const b = recentBook.value
+  if (!b || !b.totalChapterNum) return 0
+  return Math.min(
+    100,
+    Math.round(((b.durChapterIndex + 1) / b.totalChapterNum) * 100),
+  )
 })
-//搜索在线书籍
-const searchBook = () => {
-  if (searchWord.value == '') return
-  books.value = []
+
+const recentCover = computed(() => {
+  const b = recentBook.value
+  if (!b) return ''
+  const url = b.coverUrl
+  return url ? API.getProxyCoverUrl(url) : API.getProxyCoverUrl(b.bookUrl)
+})
+
+const onRecentCoverError = (evt: Event) => {
+  const target = evt.target as HTMLImageElement
+  const fallback = API.getProxyCoverUrl(recentBook.value?.bookUrl ?? '')
+  if (target.src !== fallback) target.src = fallback
+}
+
+const continueReading = () => {
+  const b = recentBook.value
+  if (!b) return
+  openBook(b, b.durChapterIndex || 0, b.durChapterPos || 0)
+}
+
+// ---------- 搜索 ----------
+
+let searchTimer: number | undefined
+
+const onSearch = () => {
+  const key = keyword.value.trim()
+  if (!key) return onClear()
+  lastKeyword.value = key
+  searchMode.value = true
+  searching.value = true
   store.clearSearchBooks()
-  showLoading()
-  isSearching.value = true
+  window.clearTimeout(searchTimer)
+  searchTimer = window.setTimeout(() => {
+    if (searching.value) {
+      searching.value = false
+      ElMessage.warning('搜索超时，请检查书源或网络')
+    }
+  }, 30000)
   API.search(
-    searchWord.value,
-    searcBooks => {
-      if (isLoading) {
-        closeLoading()
-      }
+    key,
+    books => {
       try {
-        store.setSearchBooks(searcBooks)
-        books.value = store.searchBooks
-        //store.searchBooks.forEach((item) => books.value.push(item));
-      } catch (e) {
+        store.setSearchBooks(books)
+      } catch {
         ElMessage.error('后端数据错误')
-        throw e
       }
     },
     () => {
-      closeLoading()
-      if (books.value.length == 0) {
-        ElMessage.info('搜索结果为空')
+      searching.value = false
+      window.clearTimeout(searchTimer)
+      if (store.searchBooks.length === 0) ElMessage.info('搜索结果为空')
+    },
+  )
+}
+
+const onClear = () => {
+  window.clearTimeout(searchTimer)
+  searchMode.value = false
+  searching.value = false
+  keyword.value = ''
+  lastKeyword.value = ''
+  store.clearSearchBooks()
+}
+
+// ---------- 选择与删除 ----------
+
+const selecting = ref(false)
+const selected = ref<Set<string>>(new Set())
+
+const toggleSelecting = () => {
+  selecting.value = !selecting.value
+  selected.value = new Set()
+}
+
+const toggleSelect = (book: Book | SeachBook) => {
+  const next = new Set(selected.value)
+  if (next.has(book.bookUrl)) next.delete(book.bookUrl)
+  else next.add(book.bookUrl)
+  selected.value = next
+}
+
+const selectAll = () => {
+  if (selected.value.size === shown.value.length) {
+    selected.value = new Set()
+  } else {
+    selected.value = new Set(shown.value.map(b => b.bookUrl))
+  }
+}
+
+const deleteSelected = async () => {
+  const books = shown.value.filter(b => selected.value.has(b.bookUrl))
+  if (books.length === 0) return
+  try {
+    await ElMessageBox.confirm(
+      `确定从书架删除选中的 ${books.length} 本书吗？`,
+      '删除书籍',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  for (const book of books) {
+    await API.deleteBook(book).catch(() => undefined)
+  }
+  const urls = new Set(books.map(b => b.bookUrl))
+  store.shelf = store.shelf.filter(b => !urls.has(b.bookUrl))
+  selected.value = new Set()
+  selecting.value = false
+  ElMessage.success('已删除')
+}
+
+// ---------- 刷新目录 ----------
+
+const refreshing = ref(false)
+const refreshDone = ref(0)
+const refreshTotal = ref(0)
+
+async function runPool<T>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<unknown>,
+) {
+  let cursor = 0
+  const workers = Array.from(
+    { length: Math.max(1, Math.min(limit, items.length)) },
+    async () => {
+      while (cursor < items.length) {
+        const item = items[cursor++]
+        await fn(item).catch(() => undefined)
       }
     },
   )
+  await Promise.all(workers)
 }
 
-//连接状态
-const connectionStore = useConnectionStore()
-const { connectStatus, connectType, newConnect } = storeToRefs(connectionStore)
-
-const setLegadoRetmoteUrl = () => {
-  ElMessageBox.prompt(
-    '请输入 后端地址 ( 如：http://127.0.0.1:9527 或者通过内网穿透的地址)',
-    '提示',
-    {
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
-      inputPlaceholder: legado_http_entry_point,
-      inputValidator: value => validatorHttpUrl(value),
-      inputErrorMessage: '输入的格式不对',
-      beforeClose: (action, instance, done) => {
-        if (action === 'confirm') {
-          connectionStore.setNewConnect(true)
-          instance.confirmButtonLoading = true
-          instance.confirmButtonText = '校验中……'
-          // instance.inputValue
-          const url = new URL(instance.inputValue).toString()
-          API.getReadConfig(url)
-            .then(function (config) {
-              connectionStore.setNewConnect(false)
-              applyReadConfig(config)
-              instance.confirmButtonLoading = false
-              store.clearSearchBooks()
-              setApiEntryPoint(...parseLeagdoHttpUrlWithDefault(url))
-              if (url === location.origin) {
-                localStorage.removeItem(baseURL_localStorage_key)
-              } else {
-                localStorage.setItem(baseURL_localStorage_key, url)
-              }
-              store.loadBookShelf()
-              done()
-            })
-            .catch(function (error) {
-              connectionStore.setNewConnect(false)
-              instance.confirmButtonLoading = false
-              instance.confirmButtonText = '确定'
-              throw error
-            })
-        } else {
-          done()
-        }
-      },
-    },
-  )
-}
-
-const router = useRouter()
-const handleBookClick = async (book: SeachBook | Book) => {
-  // 判断是否为 searchBook
-  const isSeachBook = 'respondTime' in book
-  if (isSeachBook) {
-    await API.saveBook(book)
-  }
-  const {
-    bookUrl,
-    name,
-    author,
-    // @ts-expect-error: descruct with default value
-    durChapterIndex = 0,
-    // @ts-expect-error: descruct with default value
-    durChapterPos = 0,
-  } = book
-
-  toDetail(bookUrl, name, author, durChapterIndex, durChapterPos, isSeachBook)
-}
-const toDetail = (
-  bookUrl: string,
-  bookName: string,
-  bookAuthor: string,
-  chapterIndex: number,
-  chapterPos: number,
-  isSeachBook: boolean | undefined = false,
-  fromReadRecentClick = false,
-) => {
-  if (bookName === '尚无阅读记录') return
-  // 最近书籍不再书架上 自动搜索
-  if (
-    fromReadRecentClick &&
-    shelf.value.every(book => book.bookUrl !== bookUrl)
-  ) {
-    searchWord.value = bookName
-    searchBook()
-    return
-  }
-  sessionStorage.setItem('bookUrl', bookUrl)
-  sessionStorage.setItem('bookName', bookName)
-  sessionStorage.setItem('bookAuthor', bookAuthor)
-  sessionStorage.setItem('chapterIndex', String(chapterIndex))
-  sessionStorage.setItem('chapterPos', String(chapterPos))
-  sessionStorage.setItem('isSeachBook', String(isSeachBook))
-  readingRecent.value = {
-    name: bookName,
-    author: bookAuthor,
-    bookUrl,
-    chapterIndex,
-    chapterPos,
-    isSeachBook,
-  }
-  localStorage.setItem('readingRecent', JSON.stringify(readingRecent.value))
-  router.push({
-    path: '/chapter',
+const refreshAll = async () => {
+  if (refreshing.value || store.shelf.length === 0) return
+  refreshing.value = true
+  refreshDone.value = 0
+  refreshTotal.value = store.shelf.length
+  await runPool(store.shelf, 3, async book => {
+    await API.refreshToc(book.bookUrl)
+    refreshDone.value++
   })
+  refreshing.value = false
+  await store.reloadBookShelf()
+  ElMessage.success('目录已刷新')
 }
 
-const loadShelf = async () => {
-  await store.loadWebConfig()
-  await store.saveBookProgress()
-  //确保各种网络情况下同步请求先完成
-  await store.loadBookShelf()
-}
+// ---------- 打开书籍 ----------
 
-onMounted(() => {
-  //获取最近阅读书籍
-  const readingRecentStr = localStorage.getItem('readingRecent')
-  if (readingRecentStr != null) {
-    readingRecent.value = JSON.parse(readingRecentStr)
-    if (typeof readingRecent.value.chapterIndex == 'undefined') {
-      readingRecent.value.chapterIndex = 0
+const isSearchBook = (book: Book | SeachBook): book is SeachBook =>
+  'respondTime' in book
+
+const onBookClick = async (book: Book | SeachBook) => {
+  if (selecting.value) return toggleSelect(book)
+  if (isSearchBook(book)) {
+    const resp = await API.saveBook(book)
+    if (!resp.data.isSuccess) {
+      ElMessage.error(resp.data.errorMsg || '加入书架失败')
+      return
     }
+    await store.reloadBookShelf()
+    onClear()
   }
-  console.log('bookshelf mounted')
-  loadingWrapper(loadShelf())
+  router.push({ path: '/book', query: { url: book.bookUrl } })
+}
+
+const openUpload = () => {
+  window.open(new URL('uploadBook/index.html', location.origin + '/').href, '_blank')
+}
+
+// ---------- 初始化 ----------
+
+onMounted(async () => {
+  try {
+    await store.loadWebConfig()
+    await store.loadBookShelf()
+  } finally {
+    loading.value = false
+  }
 })
 </script>
 
-<style lang="scss" scoped>
-.index-wrapper {
-  height: 100%;
-  width: 100%;
+<style scoped>
+.shelf {
+  padding-bottom: 96px;
+}
+
+.count {
+  margin-left: 6px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--app-text-3);
+}
+
+.actions {
   display: flex;
-  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 
-  .navigation-wrapper {
-    width: 260px;
-    min-width: 260px;
-    padding: 48px 36px;
-    background-color: #f7f7f7;
+.actions .search {
+  width: 240px;
+}
 
-    .navigation-title {
-      font-size: 24px;
-      font-weight: 500;
-      font-family: FZZCYSK;
-    }
+.view-switch {
+  display: flex;
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--app-surface);
+}
 
-    .navigation-sub-title {
-      font-size: 16px;
-      font-weight: 300;
-      font-family: FZZCYSK;
-      margin-top: 16px;
-      color: #b1b1b1;
-    }
+.view-switch button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 30px;
+  border: 0;
+  background: transparent;
+  color: var(--app-text-2);
+  cursor: pointer;
+}
 
-    .search-wrapper {
-      .search-input {
-        border-radius: 50%;
-        margin-top: 24px;
+.view-switch button.on {
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+}
 
-        :deep(.el-input__wrapper) {
-          border-radius: 50px;
-          border-color: #e3e3e3;
-        }
-      }
-    }
+.search-tip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+  font-size: 13px;
+}
 
-    .bottom-wrapper {
-      display: flex;
-      flex-direction: column;
-    }
+.loading-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: blink 0.9s infinite alternate;
+}
 
-    .recent-wrapper {
-      margin-top: 36px;
+@keyframes blink {
+  from {
+    opacity: 0.2;
+  }
+  to {
+    opacity: 1;
+  }
+}
 
-      .recent-title {
-        font-size: 14px;
-        color: #b1b1b1;
-        font-family: FZZCYSK;
-      }
+/* 继续阅读 */
+.continue {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  margin-bottom: 16px;
+  cursor: pointer;
+}
 
-      .reading-recent {
-        margin: 18px 0;
+.continue-cover {
+  width: 44px;
+  height: 59px;
+  flex: 0 0 auto;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--app-surface-2);
+}
 
-        .recent-book {
-          font-size: 10px;
-          /*           // font-weight: 400;
-          // margin: 12px 0;
-          // font-weight: 500;
-          // color: #6B7C87; */
-          cursor: pointer;
-          /*           // padding: 6px 18px; */
-        }
-      }
-    }
+.continue-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 
-    .setting-wrapper {
-      margin-top: 36px;
+.continue-info {
+  flex: 1;
+  min-width: 0;
+}
 
-      .setting-title {
-        font-size: 14px;
-        color: #b1b1b1;
-        font-family: FZZCYSK;
-      }
+.continue-label {
+  font-size: 11px;
+  color: var(--app-accent);
+}
 
-      .no-point {
-        pointer-events: none;
-      }
+.continue-name {
+  margin-top: 2px;
+  font-size: 15px;
+  font-weight: 600;
+}
 
-      .setting-connect {
-        font-size: 8px;
-        margin-top: 16px;
-        /*         // color: #6B7C87; */
-        cursor: pointer;
-      }
-    }
+.continue-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--app-text-2);
+}
 
-    .bottom-icons {
-      position: fixed;
-      bottom: 0;
-      height: 120px;
-      width: 260px;
-      align-items: center;
-      display: flex;
-      flex-direction: row;
-    }
+.continue-arrow {
+  color: var(--app-text-3);
+}
+
+/* 书架网格 */
+.shelf-grid.grid {
+  display: grid;
+  gap: 16px 12px;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+}
+
+.shelf-grid.list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 720px;
+}
+
+.empty {
+  padding: 48px 0;
+}
+
+/* 骨架屏 */
+.skeleton-card {
+  min-width: 0;
+}
+
+.skeleton-cover {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  border-radius: var(--app-radius-sm);
+  background: var(--app-surface-2);
+  animation: pulse 1.2s infinite alternate;
+}
+
+.skeleton-line {
+  height: 10px;
+  margin-top: 8px;
+  border-radius: 4px;
+  background: var(--app-surface-2);
+  animation: pulse 1.2s infinite alternate;
+}
+
+.skeleton-line.short {
+  width: 60%;
+}
+
+@keyframes pulse {
+  from {
+    opacity: 0.5;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 批量操作条 */
+.batch-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  z-index: 30;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  box-shadow: var(--app-shadow-lg);
+  font-size: 13px;
+}
+
+.batch-actions {
+  display: flex;
+  gap: 8px;
+}
+
+@media (max-width: 767px) {
+  .shelf {
+    padding-bottom: 120px;
   }
 
-  .shelf-wrapper {
-    padding: 48px 48px;
+  .actions .search {
     width: 100%;
-    display: flex;
-    flex-direction: column;
-    box-sizing: border-box;
-    overflow: hidden;
-  }
-}
-
-@media screen and (max-width: 750px) {
-  .index-wrapper {
-    overflow-x: hidden;
-    flex-direction: column;
-
-    .navigation-wrapper {
-      padding: 20px 24px;
-      box-sizing: border-box;
-      width: 100%;
-
-      .navigation-title-wrapper {
-        white-space: nowrap;
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-end;
-      }
-
-      .bottom-wrapper {
-        flex-direction: row;
-
-        > * {
-          flex-grow: 1;
-          margin-top: 18px;
-
-          .reading-recent,
-          .setting-item {
-            margin-bottom: 0px;
-          }
-        }
-      }
-
-      .bottom-icons {
-        display: none;
-      }
-    }
-
-    .shelf-wrapper {
-      padding: 0;
-      flex-grow: 1;
-
-      :deep(.el-loading-spinner) {
-        display: none;
-      }
-    }
-  }
-}
-
-.night {
-  .navigation-wrapper {
-    background-color: #454545;
-
-    .navigation-title {
-      color: #aeaeae;
-    }
-
-    .search-wrapper {
-      .search-input {
-        .el-input__wrapper {
-          background-color: #454545;
-        }
-
-        .el-input__inner {
-          color: #b1b1b1;
-        }
-      }
-    }
+    order: -1;
   }
 
-  :deep(.shelf-wrapper) {
-    background-color: #161819;
+  .shelf-grid.grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px 8px;
+  }
+
+  .batch-bar {
+    bottom: calc(68px + env(safe-area-inset-bottom));
   }
 }
 </style>

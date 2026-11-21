@@ -12,6 +12,7 @@
     "build": "run-p type-check \"build-only {@}\" -- && node ./scripts/sync.js",
     "preview": "vite preview",
     "build-only": "vite build",
+    "build:local": "vite build && node ./scripts/sync.js --local",
     "type-check": "vue-tsc --build --force",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write src/"

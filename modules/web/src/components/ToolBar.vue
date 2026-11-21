@@ -68,7 +68,11 @@
 import API from '@api'
 import { CircleCheckFilled, Edit } from '@element-plus/icons-vue'
 import hotkeys from 'hotkeys-js'
+import { useRouter } from 'vue-router'
 import { getSourceName, isInvaildSource, normalizeSource } from '../utils/souce'
+
+const router = useRouter()
+const backToShelf = () => router.push('/')
 
 const store = useSourceStore()
 const pull = () => {
@@ -208,6 +212,7 @@ const buttons = ref<{ name: string; hotKeys: string[]; action: () => void }[]>(
     { name: '↷重做操作', hotKeys: [], action: redo },
     { name: '⇏调试源', hotKeys: [], action: debug },
     { name: '✓保存源', hotKeys: [], action: saveSource },
+    { name: '←返回书架', hotKeys: [], action: backToShelf },
   ),
 )
 const hotkeysDialogVisible = ref(true)

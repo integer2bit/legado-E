@@ -87,6 +87,12 @@ const getBookContent = (
       chapterIndex,
   )
 
+/** 刷新书籍目录（阅读 App 的 refreshToc 接口） */
+const refreshToc = (/** @type {string} */ bookUrl: string) =>
+  ajax.get<LeagdoApiResponse<string>>(
+    'refreshToc?url=' + encodeURIComponent(bookUrl),
+  )
+
 // webSocket
 const search = (
   searchKey: string,
@@ -211,6 +217,7 @@ export default {
   getBookShelf,
   getChapterList,
   getBookContent,
+  refreshToc,
   search,
   saveBook,
   deleteBook,

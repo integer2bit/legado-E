@@ -41,6 +41,9 @@ export default defineConfig(({ mode }) => {
       }),
     ],
     base: mode === "development" ? "/" : "./",
+    define: {
+      __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
+    },
     server: {
       port: 8080,
     },

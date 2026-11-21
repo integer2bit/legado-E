@@ -2,7 +2,7 @@ import { URL } from "node:url";
 import fs from "node:fs";
 import process from "node:process";
 
-if (!process.env.GITHUB_ENV) {
+if (!process.env.GITHUB_ENV && !process.argv.includes("--local")) {
   console.log("非Github WorkFlows环境，取消文件复制");
   process.exit();
 }
