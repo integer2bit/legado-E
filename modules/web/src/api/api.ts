@@ -5,6 +5,7 @@ import type { webReadConfig } from '@/web'
 import ajax from './axios'
 import type {
   BaseBook,
+  BookGroup,
   Book,
   BookChapter,
   BookProgress,
@@ -70,6 +71,10 @@ const saveBookProgressWithBeacon = (bookProgress: BookProgress) => {
 }
 
 const getBookShelf = () => ajax.get<LeagdoApiResponse<Book[]>>('getBookshelf')
+
+/** 书架分组；旧版本 App 没有这个接口，调用方需要容错 */
+const getBookGroups = () =>
+  ajax.get<LeagdoApiResponse<BookGroup[]>>('getBookGroups')
 
 const getChapterList = (/** @type {string} */ bookUrl: string) =>
   ajax.get<LeagdoApiResponse<BookChapter[]>>(
@@ -229,6 +234,7 @@ export default {
   saveBookProgress,
   saveBookProgressWithBeacon,
   getBookShelf,
+  getBookGroups,
   getChapterList,
   getBookContent,
   refreshToc,

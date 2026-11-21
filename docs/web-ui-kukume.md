@@ -56,6 +56,22 @@ Element Plus 的 CSS 变量在 `src/assets/theme.css` 里统一映射到上面�
 - `views/SourceEditor.vue`：加顶部栏（返回书架、标题、源数量），适配移动端；移除 `useDark()` 避免和界面主题冲突
 - `AppLayout` 导航新增「规则」
 
+### 第三阶段：书源页与分组
+
+- `components/SourceList.vue`：重写为紧凑列表
+  - 顶部筛选框 + 数量 / 全选 / 已选统计
+  - 导入、导出、删除（带确认）、清空（带说明）
+  - 保留虚拟列表，几千个源也不卡
+- `components/SourceItem.vue`：单行源条目（名称、分组、停用 / 未保存状态、编辑按钮、当前源高亮）
+- `components/SourceTabForm.vue`：表单标签、间距、粘性标签页；手机端标签在上、输入占满
+- `components/SourceTabTools.vue`、`SourceJson.vue`、`SourceDebug.vue`、`SourceHelp.vue`：统一视觉
+  - JSON 面板增加格式化 / 压缩 / 复制
+  - 调试面板增加清空按钮，等宽字体输出
+  - 帮助页改成链接列表 + 正则小抄
+- 手机端源编辑器：工具栏变横向按钮条并置顶，表单 / 列表纵向堆叠
+- 新增 App 接口 `GET /getBookGroups`（`HttpServer.kt`，约 2 行），书架支持分组 Tab
+  - 前端用 `fetch` 静默请求，旧版本 App 没有该接口时自动隐藏分组
+
 ## 开发
 
 ```bash
@@ -87,17 +103,16 @@ CI 里的 `pnpm build` 行为不变（仍由 `GITHUB_ENV` 判断是否复制）�
 现有 App Web API 只覆盖书架、目录、正文、进度、书源、替换规则、订阅源、上传本地书。
 以下 kukume 界面元素暂时没有数据来源，已隐藏或不做：
 
-- 发现 / 探索、分组名称（`Book.group` 只有数字，`BookGroup` 未暴露接口）
+- 发现 / 探索
 - 书签、阅读统计、TTS、字体上传、备份 / WebDAV、Z-Library、多用户与登录
 - 离线阅读 / PWA（局域网 http 下 Service Worker 不可用）
 - 换源、刷新书籍详情、段评、正文图片点击
 
 ## 后续计划
 
-1. 书源 / 订阅源列表改成卡片 / 紧凑表格（当前仍为原有虚拟列表样式）
-2. 书源编辑表单按 kukume 的分组折叠样式重排
-3. 可选：加一个 `getBookGroups` 端点（约 10 行）以支持书架分组 Tab
-4. 可选：书籍详情页的「刷新详情」「换源」需要新增 App 接口
+1. 书源编辑表单按 kukume 的分组折叠样式重排（当前是标签页 + 表单项）
+2. 可选：书籍详情页的「刷新详情」「换源」需要新增 App 接口
+3. 可选：段评 / 书签 / 阅读统计需要新增 App 接口
 
 ## 已知限制
 

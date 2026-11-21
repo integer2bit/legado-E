@@ -62,6 +62,28 @@
       </div>
     </header>
 
+    <div
+      v-if="!searchMode && availableGroups.length > 0"
+      class="group-tabs"
+    >
+      <button
+        class="group-tab"
+        :class="{ on: activeGroup === -1 }"
+        @click="activeGroup = -1"
+      >
+        全部
+      </button>
+      <button
+        v-for="group in availableGroups"
+        :key="group.groupId"
+        class="group-tab"
+        :class="{ on: activeGroup === group.groupId }"
+        @click="activeGroup = group.groupId"
+      >
+        {{ group.groupName }}
+      </button>
+    </div>
+
     <div v-if="searchMode" class="search-tip">
       <span>
         在线搜索「{{ lastKeyword }}」
@@ -154,8 +176,8 @@ import {
   Sort,
   Upload,
 } from '@element-plus/icons-vue'
-import API from '@api'
-import type { Book, SeachBook } from '@/book'
+import API, { legado_http_entry_point } from '@api'
+import type { Book, BookGroup, SeachBook } from '@/book'
 import BookCard from '@/components/BookCard.vue'
 import { useBookStore } from '@/store/bookStore'
 import { openBook, readRecent } from '@/utils/openBook'
@@ -170,6 +192,8 @@ const router = useRouter()
 const store = useBookStore()
 
 const loading = ref(true)
+const groups = ref<BookGroup[]>([])
+const activeGroup = ref(-1)
 const keyword = ref('')
 const lastKeyword = ref('')
 const searchMode = ref(false)
@@ -216,13 +240,42 @@ function sortBooks(list: Book[]) {
 const shown = computed<Array<Book | SeachBook>>(() => {
   if (searchMode.value) return store.searchBooks
   const k = keyword.value.trim()
-  const list = k
-    ? store.shelf.filter(
-        b => b.name.includes(k) || (b.author ?? '').includes(k),
-      )
-    : store.shelf
+  let list = store.shelf
+  if (k) {
+    list = list.filter(
+      b => b.name.includes(k) || (b.author ?? '').includes(k),
+    )
+  }
+  if (activeGroup.value >= 0) {
+    list = list.filter(b => (Number(b.group) & activeGroup.value) > 0)
+  }
   return sortBooks(list)
 })
+
+/** 只显示书架里确实有书的可见分组 */
+const availableGroups = computed(() =>
+  groups.value.filter(
+    group =>
+      group.groupName &&
+      group.show !== false &&
+      store.shelf.some(b => (Number(b.group) & group.groupId) > 0),
+  ),
+)
+
+/**
+ * 分组接口是后加的，旧版本 App 没有：用 fetch 静默失败，避免 axios 拦截器弹错误提示
+ */
+const loadGroups = async () => {
+  try {
+    const url = new URL('getBookGroups', legado_http_entry_point).toString()
+    const res = await fetch(url)
+    if (!res.ok) return
+    const data = await res.json()
+    if (data?.isSuccess) groups.value = data.data ?? []
+  } catch {
+    /* 忽略：旧版本没有分组接口 */
+  }
+}
 
 const setView = (v: ViewMode) => {
   view.value = v
@@ -440,7 +493,7 @@ const openUpload = () => {
 onMounted(async () => {
   try {
     await store.loadWebConfig()
-    await store.loadBookShelf()
+    await Promise.all([store.loadBookShelf(), loadGroups()])
   } finally {
     loading.value = false
   }
@@ -450,6 +503,33 @@ onMounted(async () => {
 <style scoped>
 .shelf {
   padding-bottom: 96px;
+}
+
+.group-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.group-tab {
+  flex: 0 0 auto;
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--app-border);
+  background: var(--app-surface);
+  color: var(--app-text-2);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.group-tab.on {
+  border-color: var(--app-accent);
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+  font-weight: 600;
 }
 
 .count {

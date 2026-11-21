@@ -107,3 +107,13 @@ export type BookChapter = {
   endFragmentId?: string //EPUB书籍下一章节的fragmentId
   variable?: string //变量
 }
+
+/** 书架分组（App 端 BookGroup，groupId 是位掩码） */
+export type BookGroup = {
+  groupId: number
+  groupName: string
+  order: number
+  show?: boolean
+  cover?: string | null
+  bookSort?: number
+}

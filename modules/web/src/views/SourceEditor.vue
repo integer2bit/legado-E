@@ -127,5 +127,20 @@ document.title = isBookSource.value ? '书源管理' : '订阅源管理'
     width: auto;
     margin: 0 12px;
   }
+
+  /* 工具栏变成横向按钮条，放到表单上方 */
+  .editor :deep(.menu) {
+    flex-direction: row;
+    flex-wrap: wrap;
+    order: -1;
+    margin: 8px 12px 0;
+  }
+
+  .editor :deep(.menu > .el-button) {
+    width: auto;
+    padding: 8px 10px;
+    margin: 3px;
+    font-size: 12px;
+  }
 }
 </style>
