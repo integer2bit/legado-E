@@ -545,6 +545,16 @@ const curTitle = computed(() =>
   isPaged.value ? pageSeg.value?.title ?? '' : catalog.value[curIndex.value]?.title ?? '',
 )
 
+watch(
+  [curIndex, curTitle],
+  () => {
+    const book = readingBook.value.name
+    const title = catalog.value[curIndex.value]?.title ?? ''
+    document.title = title ? `${book} | ${title}` : book
+  },
+  { immediate: true },
+)
+
 const progressPercent = computed(() => {
   if (!catalog.value.length) return 0
   const inner = isPaged.value

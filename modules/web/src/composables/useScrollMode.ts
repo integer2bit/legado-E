@@ -90,7 +90,10 @@ export function useScrollMode(d: {
       }
       await waitScrollIdle()
       const s = scroller.value
-      const anchor = segRefs.get(first.index)
+      // 以当前阅读的章节为参照，而不是最早的一章：否则每往上接一章，视口都会跳到上一章，
+      // curIndex 会一路往回漂移（打开第 50 章，接了 10 章后变成第 40 章）
+      const anchor =
+        segRefs.get(d.curIndex.value) ?? segRefs.get(first.index)
       if (!s || !anchor || segments.value[0]?.index !== first.index || !d.active()) return
       const offset = anchor.offsetTop - s.scrollTop
       segments.value.unshift(seg)

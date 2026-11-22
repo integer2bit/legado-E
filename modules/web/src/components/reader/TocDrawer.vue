@@ -6,6 +6,7 @@
     size="360px"
     :with-header="false"
     :append-to-body="false"
+    @opened="onOpened"
   >
     <div class="toc">
       <div class="toc-head">
@@ -24,7 +25,7 @@
             <el-icon><Search /></el-icon>
           </template>
         </el-input>
-        <el-button size="small" :disabled="curIndex < 0" @click="scrollToCurrent">
+        <el-button size="small" :disabled="curIndex < 0" @click="locateCurrent">
           当前章
         </el-button>
       </div>
@@ -35,7 +36,7 @@
         v-else
         ref="listRef"
         class="toc-list"
-        :data-key="(chapter: BookChapter) => chapter.index"
+        :data-key="(entry: TocEntry) => entry.pos"
         :data-sources="filtered"
         :data-component="TocItem"
         :estimate-size="42"
@@ -50,6 +51,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 import VirtualList from 'vue3-virtual-scroll-list'
 import TocItem from '@/components/reader/TocItem.vue'
+import type { TocEntry } from '@/components/reader/tocTypes'
 import type { BookChapter } from '@/book'
 
 const props = defineProps<{
@@ -60,7 +62,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:show': [boolean]
-  go: [index: number]
+  go: [pos: number]
 }>()
 
 const visible = computed({
@@ -71,15 +73,20 @@ const visible = computed({
 const keyword = ref('')
 const listRef = ref<{ $el?: HTMLElement }>()
 
+/** 带上数组下标：章节的 index 字段和数组位置不一定一致，跳转必须用数组位置 */
+const all = computed<TocEntry[]>(() =>
+  props.chapters.map((chapter, pos) => ({ chapter, pos })),
+)
+
 const filtered = computed(() => {
   const k = keyword.value.trim()
-  if (!k) return props.chapters
-  return props.chapters.filter(c => c.title.includes(k))
+  if (!k) return all.value
+  return all.value.filter(entry => entry.chapter.title.includes(k))
 })
 
-const goto = (index: number) => {
+const goto = (pos: number) => {
   visible.value = false
-  emit('go', index)
+  emit('go', pos)
 }
 
 const scrollToTop = () => {
@@ -89,28 +96,40 @@ const scrollToTop = () => {
 
 /** 把当前章节滚动到列表中间 */
 const scrollToCurrent = () => {
-  if (keyword.value) {
-    keyword.value = ''
-    nextTick(() => nextTick(scrollToCurrent))
-    return
-  }
-  const index = props.chapters.findIndex(c => c.index === props.curIndex)
+  const index = props.curIndex
   if (index < 0) return
   const el = listRef.value?.$el
   if (!el) return
+  // 抽屉刚打开时虚拟列表可能还没测量出高度，稍后再试一次
+  if (!el.clientHeight) {
+    setTimeout(scrollToCurrent, 80)
+    return
+  }
   const rowHeight = 42
   const center = index * rowHeight - el.clientHeight / 2 + rowHeight / 2
   el.scrollTop = Math.max(0, center)
 }
 
-// 打开时从目录开头显示（不自动跳到当前章）；清空搜索后回到开头
-watch(visible, v => {
-  if (!v) return
-  keyword.value = ''
-  nextTick(scrollToTop)
-})
+/** 「当前章」按钮：有搜索词时先清空再定位 */
+const locateCurrent = () => {
+  if (keyword.value) {
+    keyword.value = ''
+    nextTick(() => nextTick(scrollToCurrent))
+    return
+  }
+  scrollToCurrent()
+}
 
-watch(keyword, () => nextTick(scrollToTop))
+/** 抽屉打开后自动定位到当前章（只定位一次，之后可以自由滚动） */
+const onOpened = () => {
+  keyword.value = ''
+  nextTick(() => setTimeout(scrollToCurrent, 60))
+}
+
+// 搜索：有关键词时回到顶部，清空后回到当前章
+watch(keyword, k => {
+  nextTick(() => (k.trim() ? scrollToTop() : scrollToCurrent()))
+})
 </script>
 
 <style scoped>

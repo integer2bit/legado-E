@@ -1,20 +1,20 @@
 <template>
   <div
     class="toc-row"
-    :class="{ active: source.index === curIndex, volume: source.isVolume }"
-    @click="!source.isVolume && goto(source.index)"
+    :class="{ active: source.pos === curIndex, volume: source.chapter.isVolume }"
+    @click="!source.chapter.isVolume && goto(source.pos)"
   >
-    <span class="ellipsis">{{ source.title }}</span>
+    <span class="ellipsis">{{ source.chapter.title }}</span>
   </div>
 </template>
 
 <script setup lang="ts">
-import type { BookChapter } from '@/book'
+import type { TocEntry } from '@/components/reader/tocTypes'
 
 defineProps<{
-  source: BookChapter
+  source: TocEntry
   curIndex: number
-  goto: (index: number) => void
+  goto: (pos: number) => void
 }>()
 </script>
 
