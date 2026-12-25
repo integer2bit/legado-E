@@ -16,22 +16,31 @@ export const wakeLockSupported = hasWakeLockApi
  */
 export function useWakeLock(enabled: () => boolean) {
   let wakeLock: WakeLockHandle | null = null
+  let acquiring = false
+  let disposed = false
 
   async function acquire() {
     if (!enabled() || document.visibilityState !== 'visible') return
-    if (!hasWakeLockApi || wakeLock) return
+    if (!hasWakeLockApi || wakeLock || acquiring || disposed) return
+    acquiring = true
     try {
       const lock = await (
         navigator as unknown as {
           wakeLock: { request: (t: 'screen') => Promise<WakeLockHandle> }
         }
       ).wakeLock.request('screen')
+      if (disposed || !enabled() || document.hidden) {
+        await lock.release()
+        return
+      }
       wakeLock = lock
       lock.addEventListener('release', () => {
         if (wakeLock === lock) wakeLock = null
       })
     } catch {
       /* 省电模式、未在 HTTPS 下等情况会被拒绝，忽略 */
+    } finally {
+      acquiring = false
     }
   }
 
@@ -58,6 +67,7 @@ export function useWakeLock(enabled: () => boolean) {
   })
 
   onBeforeUnmount(() => {
+    disposed = true
     document.removeEventListener('visibilitychange', onVisibility)
     window.removeEventListener('pointerdown', onInteraction, true)
     release()

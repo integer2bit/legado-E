@@ -38,8 +38,13 @@ export function useAutoRead(opts: {
           acc += (opts.speed() * dt) / 1000
           const step = Math.floor(acc)
           if (step > 0) {
-            acc -= step
-            s.scrollTop += step
+            const before = s.scrollTop
+            s.scrollTop = before + step
+            // Zoom can round a CSS-pixel step to a different physical distance.
+            // Discard time spent waiting at the edge for the following chapter.
+            acc = s.scrollTop + s.clientHeight >= s.scrollHeight - 1
+              ? 0
+              : acc - (s.scrollTop - before)
           }
           if (opts.atEnd()) return finish()
         }

@@ -2,8 +2,9 @@
   <el-drawer
     v-model="visible"
     class="reader-drawer reader-drawer-settings"
+    v-bind="$attrs"
     direction="btt"
-    size="auto"
+    size="min(420px, 80vh)"
     :with-header="false"
     :append-to-body="false"
   >
@@ -49,17 +50,26 @@
         </div>
       </div>
 
+      <div class="set-row">
+        <label>日夜主题跟随系统</label>
+        <el-radio-group v-model="cfg.followSystem" size="small">
+          <el-radio-button value="ask">询问</el-radio-button>
+          <el-radio-button value="auto">自动切换</el-radio-button>
+          <el-radio-button value="off">关闭</el-radio-button>
+        </el-radio-group>
+      </div>
       <!-- 翻页方式 -->
       <div class="set-row">
         <label>翻页方式</label>
-        <el-radio-group v-model="cfg.mode" size="small">
+        <span v-if="isComic" class="hint">漫画和 PDF 使用上下滚动</span>
+        <el-radio-group v-else v-model="cfg.mode" size="small">
           <el-radio-button value="scroll">上下滚动</el-radio-button>
           <el-radio-button value="page">左右翻页</el-radio-button>
           <el-radio-button value="vpage">上下翻页</el-radio-button>
         </el-radio-group>
       </div>
 
-      <div v-if="cfg.mode === 'page'" class="set-row">
+      <div v-if="cfg.mode === 'page' && !isComic" class="set-row">
         <label>双页显示</label>
         <el-radio-group v-model="cfg.doublePage" size="small">
           <el-radio-button value="auto">宽屏时双页</el-radio-button>
@@ -67,7 +77,7 @@
         </el-radio-group>
       </div>
 
-      <div v-if="isPaged" class="set-row">
+      <div v-if="isPaged && !isComic" class="set-row">
         <label>翻页动画</label>
         <el-radio-group :model-value="pageAnim" size="small" @update:model-value="setPageAnim">
           <el-radio-button value="slide">平移</el-radio-button>
@@ -78,6 +88,7 @@
         </el-radio-group>
       </div>
 
+      <template v-if="!isComic">
       <!-- 字体 -->
       <div class="set-row">
         <label>字体</label>
@@ -137,7 +148,7 @@
 
       <div class="set-row">
         <label>字号 {{ cfg.fontSize }}</label>
-        <el-slider v-model="cfg.fontSize" :min="12" :max="40" :step="1" :show-tooltip="false" class="grow" />
+        <el-slider aria-label="正文字号" v-model="cfg.fontSize" :min="12" :max="40" :step="1" :show-tooltip="false" class="grow" />
       </div>
 
       <div class="set-row">
@@ -160,11 +171,13 @@
         <el-slider v-model="cfg.letterSpacing" :min="0" :max="0.3" :step="0.01" :show-tooltip="false" class="grow" />
       </div>
 
+      </template>
       <div class="set-row">
         <label>页宽 {{ cfg.width }}</label>
         <el-slider v-model="cfg.width" :min="400" :max="1400" :step="10" :show-tooltip="false" class="grow" />
       </div>
 
+      <template v-if="!isComic">
       <div class="set-row">
         <label>首行缩进</label>
         <el-switch v-model="cfg.indent" />
@@ -196,6 +209,28 @@
         </div>
       </template>
 
+      <p class="processing-hint">以下处理仅作用于网页显示的正文，App 返回内容时已执行的处理会保留。</p>
+      <div class="set-row">
+        <label>简繁转换</label>
+        <el-radio-group v-model="cfg.chinese" size="small">
+          <el-radio-button :value="0">关闭</el-radio-button>
+          <el-radio-button :value="1">转为简体</el-radio-button>
+          <el-radio-button :value="2">转为繁体</el-radio-button>
+        </el-radio-group>
+      </div>
+      <ReaderRules :book-url="bookUrl" />
+      <div class="set-row">
+        <label>标注操作唤起方式</label>
+        <el-select v-model="cfg.highlightTrigger" size="small" class="font-select">
+          <el-option value="click" label="单击" /><el-option value="dblclick" label="双击" />
+          <el-option value="longpress" label="长按" /><el-option value="off" label="关闭" />
+        </el-select>
+      </div>
+      <div class="set-row"><label>删除重复标题</label><el-switch :model-value="processing.removeSameTitle"
+        @update:model-value="v => updateProcessing(cfg, bookUrl, { removeSameTitle: !!v })" /></div>
+      <div class="set-row"><label>重新分段</label><el-switch :model-value="processing.reSegment"
+        @update:model-value="v => updateProcessing(cfg, bookUrl, { reSegment: !!v })" /></div>
+      </template>
       <div class="set-row">
         <label>屏幕常亮</label>
         <el-switch v-model="keepScreenOn" :disabled="!wakeLockSupported" />
@@ -214,11 +249,20 @@
       </div>
     </div>
   </el-drawer>
+  <ThemeFollowBar v-if="follow && follow.prompt.value !== null" :dark="follow.prompt.value"
+    @switch="follow.switchNow" @always="follow.always" @never="follow.never" @close="follow.dismiss" />
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+defineOptions({ inheritAttrs: false })
+import { computed, onMounted, ref, watch } from 'vue'
+import ThemeFollowBar from './ThemeFollowBar.vue'
+import ReaderRules from './ReaderRules.vue'
+import { useFollowPrompt } from '@/composables/useThemeFollow'
+import { loadChinese } from '@/utils/readerText'
 import {
+  processingFor,
+  updateProcessing,
   customFontId,
   customThemeKey,
   readerFonts,
@@ -238,6 +282,8 @@ import { wakeLockSupported } from '@/composables/useWakeLock'
 
 const props = defineProps<{
   show: boolean
+  isComic?: boolean
+  bookUrl: string
   isPaged: boolean
   pageAnim: PageAnim
   autoRunning: boolean
@@ -260,7 +306,12 @@ const visible = computed({
 
 const readerStore = useReaderConfig()
 const cfg = readerStore.config
+const follow = useFollowPrompt()
+watch(() => props.isComic ? 0 : cfg.chinese, mode => {
+  loadChinese(mode).catch(() => ElMessage.error('简繁转换词典加载失败，请重新选择转换方式'))
+}, { immediate: true })
 const customThemes = computed(() => cfg.customThemes ?? [])
+const processing = computed(() => processingFor(cfg, props.bookUrl))
 
 const onCustomThemeClick = (theme: CustomTheme) => {
   if (cfg.theme === customThemeKey(theme.id)) emit('editTheme', theme)
@@ -393,15 +444,18 @@ const reset = () => {
   flex-direction: column;
   gap: 14px;
   max-width: 720px;
-  max-height: min(72vh, 640px);
+  width: 100%;
+  min-height: 0;
+  flex: 1;
   margin: 0 auto;
-  padding: 16px 20px 28px;
+  padding: 16px 20px calc(18px + env(safe-area-inset-bottom));
   overflow-y: auto;
 }
 
-.reader-drawer-settings :deep(.el-drawer__body) {
+:global(.reader-drawer-settings .el-drawer__body) {
   padding: 0;
-  max-height: min(72vh, 640px);
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
 }
 
@@ -449,6 +503,7 @@ const reset = () => {
   width: 86px;
 }
 
+.processing-hint { margin: 4px 0 0; font-size: 12px; opacity: .7 }
 .hint {
   font-size: 12px;
   opacity: 0.55;

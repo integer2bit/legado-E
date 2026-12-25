@@ -8,6 +8,14 @@
 * http://localhost:8080/#/bookSource 书源编辑
 * http://localhost:8080/#/rssSource 订阅源编辑
 
+## 网页阅读
+
+从书籍详情打开阅读页，点正文中央呼出菜单。进度条在当前章内定位，左右按钮切章。「目录」可检索章节、搜索全书正文，也可回到书签和标注的位置。选中文字可复制、加书签、标注、替换或从该处朗读。
+
+阅读设置包含排版、主题、简繁转换、自动阅读、快捷键和翻页动画。本书的网页替换、删除重复标题与重新分段作用于 APK 返回的正文。进度与阅读设置通过原有 Web 接口保存，书签、标注和上传的字体保存在当前浏览器。朗读使用设备提供的浏览器语音。
+
+阅读交互参考 [kukume/legado-web](https://github.com/kukume/legado-web)（GPL-3.0）。简繁转换使用随前端分发的 [OpenCC 字典与许可证](public/opencc-NOTICES.txt)。
+
 ## 兼容性
 
 | ![IE](https://cdn.jsdelivr.net/npm/@browser-logos/edge/edge_32x32.png) | ![Firefox](https://cdn.jsdelivr.net/npm/@browser-logos/firefox/firefox_32x32.png) | ![Chrome](https://cdn.jsdelivr.net/npm/@browser-logos/chrome/chrome_32x32.png) | ![Safari](https://cdn.jsdelivr.net/npm/@browser-logos/safari/safari_32x32.png) |

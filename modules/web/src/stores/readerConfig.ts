@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, toRaw, watch } from 'vue'
 import API, { legado_http_entry_point } from '@api'
 import { isLight, mix } from '@/utils/color'
+import { normalizeHighlightRules, type HighlightRule } from '@/utils/highlight'
 import {
   defaultKeyBindings,
   normalizeKeyBindings,
@@ -87,11 +88,27 @@ export function fontFamily(v: string) {
 
 export type PageAnim = 'slide' | 'cover' | 'curl' | 'fade' | 'none'
 
-export interface ReaderConfig {
+export interface BookProcessing {
+  useReplaceRule: boolean
+  replaceRules: { pattern: string; replacement: string }[]
+  removeSameTitle: boolean
+  reSegment: boolean
+}
+
+export interface ReaderConfig extends BookProcessing {
+  bookProcessing: Record<string, BookProcessing>
   theme: string
   customThemes?: CustomTheme[]
   /** 切到夜间前使用的主题（切回日间时恢复） */
   dayTheme?: string
+  nightTheme?: string
+  followSystem: 'ask' | 'auto' | 'off'
+  chinese: 0 | 1 | 2
+  highlight: boolean
+  highlightRules: HighlightRule[]
+  highlightTrigger: 'click' | 'dblclick' | 'longpress' | 'off'
+  ttsRate: number
+  ttsVoice: string
   fontSize: number
   lineHeight: number
   paragraphSpacing: number
@@ -124,6 +141,20 @@ export interface ReaderConfig {
 
 const defaults: ReaderConfig = {
   theme: 'paper',
+  dayTheme: 'paper',
+  nightTheme: 'night',
+  followSystem: 'ask',
+  chinese: 0,
+  bookProcessing: {},
+  useReplaceRule: true,
+  replaceRules: [],
+  removeSameTitle: true,
+  reSegment: false,
+  highlight: true,
+  highlightRules: [],
+  highlightTrigger: 'click',
+  ttsRate: 1,
+  ttsVoice: '',
   fontSize: 19,
   lineHeight: 1.8,
   paragraphSpacing: 0.6,
@@ -146,34 +177,71 @@ const defaults: ReaderConfig = {
   titleBottom: 1.2,
 }
 
-const OLD_THEME_MAP = ['paper', 'white', 'green', 'blue', 'gray', 'cream', 'night']
+const OLD_THEME_MAP = ['paper', 'white', 'green', 'blue', 'gray', 'paper', 'night']
 const OLD_FONT_MAP = ['system', 'serif', 'kai']
+
+export function processingFor(cfg: ReaderConfig, url: string): BookProcessing {
+  return cfg.bookProcessing['book:' + url] ?? cfg
+}
+
+export function updateProcessing(cfg: ReaderConfig, url: string, patch: Partial<BookProcessing>) {
+  const { useReplaceRule, replaceRules, removeSameTitle, reSegment } = processingFor(cfg, url)
+  cfg.bookProcessing['book:' + url] = { useReplaceRule, replaceRules, removeSameTitle, reSegment, ...patch }
+}
+
+function readReplacements(value: unknown): BookProcessing['replaceRules'] {
+  return Array.isArray(value) ? value.filter(rule =>
+    typeof rule?.pattern === 'string' && typeof rule.replacement === 'string') : []
+}
 
 /**
  * 兼容旧版 webReadConfig：
  * { theme:number, font:number, fontSize, readWidth, infiniteLoading, customFontName, spacing:{...} }
  */
 function migrate(raw: unknown): ReaderConfig {
-  const c: ReaderConfig = { ...defaults, keys: defaultKeyBindings() }
+  const c: ReaderConfig = { ...defaults, keys: defaultKeyBindings(), bookProcessing: {}, replaceRules: [], highlightRules: [], customThemes: [] }
   if (!raw || typeof raw !== 'object') return c
-  const r = raw as Record<string, any>
+  const r = raw as Record<string, unknown>
 
   if (typeof r.theme === 'number' && r.mode === undefined) {
     c.theme = OLD_THEME_MAP[r.theme] ?? 'paper'
     if (typeof r.fontSize === 'number') c.fontSize = r.fontSize
     if (typeof r.readWidth === 'number') c.width = r.readWidth
     if (typeof r.font === 'number') c.fontFamily = OLD_FONT_MAP[r.font] ?? 'system'
-    if (r.spacing) {
-      if (typeof r.spacing.line === 'number') c.lineHeight = 1 + r.spacing.line
-      if (typeof r.spacing.paragraph === 'number') c.paragraphSpacing = r.spacing.paragraph
-      if (typeof r.spacing.letter === 'number') c.letterSpacing = r.spacing.letter
+    if (r.spacing && typeof r.spacing === 'object') {
+      const spacing = r.spacing as Record<string, unknown>
+      if (typeof spacing.line === 'number') c.lineHeight = 1 + spacing.line
+      if (typeof spacing.paragraph === 'number') c.paragraphSpacing = spacing.paragraph
+      if (typeof spacing.letter === 'number') c.letterSpacing = spacing.letter
     }
     return c
   }
 
-  Object.assign(c, r)
-  c.keys = normalizeKeyBindings(r.keys)
-  c.customThemes = Array.isArray(r.customThemes) ? r.customThemes : []
+  for (const key of Object.keys(defaults) as (keyof ReaderConfig)[]) {
+    const value = r[key]
+    if (typeof value !== 'object' && typeof value === typeof defaults[key]) {
+      Reflect.set(c, key, value)
+    }
+  }
+  c.keys = normalizeKeyBindings(r.keys && typeof r.keys === 'object' ? r.keys : undefined)
+  c.highlightRules = normalizeHighlightRules(r.highlightRules)
+  c.replaceRules = readReplacements(r.replaceRules)
+  if (r.bookProcessing && typeof r.bookProcessing === 'object') {
+    for (const [key, value] of Object.entries(r.bookProcessing)) {
+      if (!key.startsWith('book:') || !value || typeof value !== 'object') continue
+      c.bookProcessing[key] = {
+        useReplaceRule: value.useReplaceRule !== false,
+        removeSameTitle: value.removeSameTitle === true,
+        reSegment: value.reSegment === true,
+        replaceRules: readReplacements(value.replaceRules),
+      }
+    }
+  }
+  if (![0, 1, 2].includes(c.chinese)) c.chinese = 0
+  if (!['click', 'dblclick', 'longpress', 'off'].includes(c.highlightTrigger)) c.highlightTrigger = 'click'
+  if (!['ask', 'auto', 'off'].includes(c.followSystem)) c.followSystem = 'ask'
+  c.customThemes = Array.isArray(r.customThemes) ? r.customThemes.filter(theme => theme &&
+    ['bg', 'text', 'name', 'id'].every(key => typeof theme[key] === 'string')) : []
   if (!['scroll', 'page', 'vpage'].includes(c.mode)) c.mode = 'scroll'
   return c
 }
@@ -183,7 +251,7 @@ const LOCAL_AT_KEY = 'legado_reader_config_at'
 
 function readLocal(): { config: ReaderConfig; at: number } | null {
   try {
-    const raw = localStorage.getItem(LOCAL_KEY)
+    const raw = localStorage.getItem(LOCAL_KEY) || localStorage.getItem('webReadConfig')
     if (!raw) return null
     const parsed = JSON.parse(raw) as ReaderConfig
     const at = Number(localStorage.getItem(LOCAL_AT_KEY) || parsed.updatedAt || 0)
@@ -199,6 +267,21 @@ export const useReaderConfig = defineStore('readerConfig', () => {
   let localAt = local?.at ?? 0
   let syncTimer: ReturnType<typeof setTimeout> | null = null
   let loadedRemote = false
+  let posting = false
+  let applying = false
+  let dirty = false
+
+  function applyConfig(next: ReaderConfig) {
+    applying = true
+    try {
+      for (const key of Object.keys(config.value) as (keyof ReaderConfig)[]) {
+        if (!(key in next)) Reflect.deleteProperty(config.value, key)
+      }
+      Object.assign(config.value, next)
+    } finally {
+      applying = false
+    }
+  }
 
   function saveLocal() {
     try {
@@ -211,18 +294,24 @@ export const useReaderConfig = defineStore('readerConfig', () => {
 
   /** 立即保存到本地和 App；beacon 用于页面关闭 / 切到后台 */
   function saveNow(beacon = false) {
-    if (!loadedRemote) return
-    localAt = Date.now()
-    saveLocal()
+    if (!loadedRemote || !dirty) return
     const payload = { ...toRaw(config.value), updatedAt: localAt }
-    if (beacon && navigator.sendBeacon) {
-      navigator.sendBeacon(
-        new URL('saveReadConfig', legado_http_entry_point).toString(),
-        JSON.stringify(payload),
-      )
-    } else {
-      API.saveReadConfig(payload).catch(() => undefined)
+    if (beacon && navigator.sendBeacon?.(
+      new URL('saveReadConfig', legado_http_entry_point), JSON.stringify(payload),
+    )) {
+      dirty = false
+      return
     }
+    if (posting) return
+    posting = true
+    dirty = false
+    API.saveReadConfig(payload)
+      .then(({ data }) => {
+        posting = false
+        if (!data.isSuccess) dirty = true
+        else if (dirty && !syncTimer) saveNow()
+      })
+      .catch(() => { posting = false; dirty = true })
   }
 
   function flush(beacon = false) {
@@ -236,6 +325,8 @@ export const useReaderConfig = defineStore('readerConfig', () => {
   watch(
     config,
     () => {
+      if (applying) return
+      dirty = true
       localAt = Date.now()
       saveLocal()
       if (!loadedRemote) return
@@ -245,7 +336,7 @@ export const useReaderConfig = defineStore('readerConfig', () => {
         saveNow()
       }, 800)
     },
-    { deep: true },
+    { deep: true, flush: 'sync' },
   )
 
   /**
@@ -255,22 +346,29 @@ export const useReaderConfig = defineStore('readerConfig', () => {
    */
   async function loadRemote() {
     try {
-      const remote = (await API.getReadConfig()) as ReaderConfig | undefined
+      const remote = await API.getReadConfig()
       const remoteAt = Number(remote?.updatedAt || 0)
-      if (remote && remoteAt > localAt) {
-        config.value = migrate(remote)
+      if (remote && (remoteAt > localAt || (!local && !dirty && !loadedRemote && !remoteAt))) {
+        applyConfig(migrate(remote))
+        dirty = false
         localAt = remoteAt
         saveLocal()
+      } else if (localAt > remoteAt) {
+        dirty = true
       }
     } catch {
       /* ignore */
     } finally {
       loadedRemote = true
+      if (dirty) flush()
     }
   }
 
   function reset() {
-    config.value = { ...defaults, keys: defaultKeyBindings() }
+    applyConfig(migrate(null))
+    dirty = true
+    localAt = Date.now()
+    saveLocal()
     flush()
   }
 

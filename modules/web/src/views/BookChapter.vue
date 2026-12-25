@@ -1,19 +1,22 @@
 <template>
   <div
+    ref="readerEl"
     class="reader"
-    :style="cssVars"
-    :class="[`mode-${mode}`, { 'menu-open': menuVisible }]"
-    @click.self="isPaged && onTap($event)"
+    :style="{ ...drawerStyle, ...cssVars }"
+    :class="[`mode-${mode}`, { comic: isComic, zoomed: pageSwipe.zoomed.value }]"
+    @click.self="onTap"
     @wheel.self.passive="onWheel"
-    @touchstart.self.passive="onTouchStart"
-    @touchend.self.passive="onTouchEnd"
+    @pointerdown.capture="noteInteraction"
+    @wheel.capture.passive="noteInteraction"
   >
     <!-- 上下滚动 -->
     <div
-      v-if="mode === 'scroll' && !loadingInit"
+      v-if="mode === 'scroll' && !loadingInit && !initError"
       ref="scroller"
       class="scroller"
       @scroll.passive="onScroll"
+      @wheel.passive="scroll.beginMenuScroll"
+      @pointerdown.self="scroll.beginMenuScroll"
       @touchstart.passive="onScrollerTouchStart"
       @touchend.passive="onScrollerTouchEnd"
       @touchcancel.passive="onScrollerTouchEnd"
@@ -25,10 +28,13 @@
           :key="seg.index"
           :ref="el => setSegRef(seg.index, el)"
           class="chapter"
+          :data-reader-chapter="seg.index"
         >
           <ChapterBody
             :seg="seg"
             :img-src="imgSrc"
+            :highlights="highlights"
+            :book="readingBook"
             scroll-mode
             @img-load="onImgLoad"
             @reload="reloadChapter(seg.index)"
@@ -36,29 +42,29 @@
         </article>
         <div class="chapter-end">
           <span v-if="loadingMore">正在加载下一章…</span>
-          <span v-else-if="curIndex >= catalog.length - 1">— 全书完 —</span>
+          <span v-else-if="segments.length && segments[segments.length - 1].index === catalog.length - 1">— 全书完 —</span>
         </div>
       </div>
     </div>
 
     <!-- 翻页 -->
     <div
-      v-if="isPaged && !loadingInit"
+      v-if="isPaged && !loadingInit && !initError"
       ref="pager"
       class="pager"
-      :class="{ vertical: isVertical, double: isDouble }"
+      :class="{ vertical: isVertical, double: isDouble, selecting: selectionBusy }"
       @click="onTap"
       @wheel.passive="onWheel"
-      @touchstart.passive="onTouchStart"
-      @touchend.passive="onTouchEnd"
     >
       <div v-if="pageLoading" class="center"><span class="spinner"></span></div>
       <div v-show="!pageLoading" ref="pageClip" class="page-clip" :style="clipStyle">
-        <div ref="columns" class="columns" :style="columnStyle">
+        <div ref="columns" class="columns" :style="columnStyle" :data-reader-chapter="pageSeg?.index">
           <ChapterBody
             v-if="pageSeg"
             :seg="pageSeg"
             :img-src="imgSrc"
+            :highlights="highlights"
+            :book="readingBook"
             @img-load="onImgLoad"
             @reload="pageSeg && reloadChapter(pageSeg.index)"
           />
@@ -72,84 +78,33 @@
 
     <div v-if="loadingInit" class="center init"><span class="spinner"></span></div>
 
-    <!-- 顶栏 -->
-    <transition name="slide-down">
-      <header v-if="menuVisible" class="topbar" @click.stop>
-        <button class="icon-btn" title="返回书籍" @click="toBook">
-          <el-icon><ArrowLeft /></el-icon>
-        </button>
-        <div class="titles">
-          <div class="book-name ellipsis">{{ readingBook.name }}</div>
-          <div class="chapter-name ellipsis">{{ curTitle }}</div>
-        </div>
-        <button class="icon-btn" :title="isFullscreen ? '退出全屏' : '全屏'" @click="toggleFullscreen">
-          <el-icon><component :is="isFullscreen ? Close : FullScreen" /></el-icon>
-        </button>
-        <button class="text-btn" @click="toBook">详情</button>
-      </header>
-    </transition>
+    <section v-if="initError" class="center reader-error" role="alert">
+      <p>{{ initError }}</p>
+      <div>
+        <el-button @click="goBack">返回</el-button>
+        <el-button type="primary" @click="openReader()">重试</el-button>
+      </div>
+    </section>
 
-    <!-- 底栏 -->
-    <transition name="slide-up">
-      <footer v-if="menuVisible" class="bottombar" @click.stop>
-        <div class="progress-row">
-          <button class="text-btn" :disabled="curIndex <= 0" @click="prevChapter">
-            上一章
-          </button>
-          <el-slider
-            class="chapter-slider"
-            :model-value="curIndex"
-            :min="0"
-            :max="Math.max(0, catalog.length - 1)"
-            :show-tooltip="false"
-            @update:model-value="onSliderChange"
-          />
-          <button
-            class="text-btn"
-            :disabled="curIndex >= catalog.length - 1"
-            @click="nextChapter"
-          >
-            下一章
-          </button>
-        </div>
-
-        <div class="tool-row">
-          <button class="tool" @click="openToc">
-            <el-icon><List /></el-icon>
-            <span>目录</span>
-          </button>
-          <button class="tool" @click="showSettings = true">
-            <el-icon><Setting /></el-icon>
-            <span>设置</span>
-          </button>
-          <button class="tool" @click="toggleAutoRead">
-            <el-icon><component :is="autoRead.running.value ? VideoPause : VideoPlay" /></el-icon>
-            <span>{{ autoRead.running.value ? '停止' : '自动' }}</span>
-          </button>
-          <button class="tool" @click="toggleFullscreen">
-            <el-icon><FullScreen /></el-icon>
-            <span>全屏</span>
-          </button>
-          <button class="tool" @click="toggleNight">
-            <el-icon><component :is="isNight ? Sunny : Moon" /></el-icon>
-            <span>{{ isNight ? '日间' : '夜间' }}</span>
-          </button>
-        </div>
-
-        <div class="progress-text">
-          {{ progressPercent }}% · 第 {{ curIndex + 1 }}/{{ catalog.length }} 章
-          <template v-if="isPaged"> · 第 {{ page + 1 }}/{{ pageCount }} 页</template>
-        </div>
-      </footer>
-    </transition>
+    <ReaderMenu
+      :visible="menuVisible && !loadingInit && !initError"
+      :book="readingBook.name" :source="originName" :title="curTitle"
+      :index="curIndex" :total="catalog.length" :pos="curPos"
+      :paged="isPaged" :page="page" :pages="pageCount" :percent="progressPercent"
+      :reloading="reloading" :fullscreen="isFullscreen" :night="isNight" :comic="isComic"
+      @back="goBack" @info="toBook" @reload="reloadChapter(curIndex)"
+      @previous="prevChapter" @next="nextChapter" @seek="seekInChapter"
+      @toc="openToc" @settings="showSettings = true" @speech="openSpeech"
+      @fullscreen="toggleFullscreen" @night="themeFollow.toggle"
+    />
 
     <!-- 桌面端侧边翻章 -->
-    <div v-if="mode === 'scroll'" class="side-nav">
-      <button title="上一章 [" @click="prevChapter">
-        <el-icon><ArrowUp /></el-icon>
+    <div v-if="mode === 'scroll' && !loadingInit && !initError && !menuVisible" class="side-nav">
+      <button title="上一章" :disabled="curIndex <= 0" @click="prevChapter">
+        <el-icon><ArrowLeft /></el-icon>
       </button>
-      <button title="下一章 ]" @click="nextChapter">
-        <el-icon><ArrowDown /></el-icon>
+      <button title="下一章" :disabled="curIndex + 1 >= catalog.length" @click="nextChapter">
+        <el-icon><ArrowRight /></el-icon>
       </button>
     </div>
 
@@ -170,12 +125,16 @@
       :chapters="catalog"
       :cur-index="curIndex"
       :style="drawerStyle"
+      :load-segment="loadSegment"
       @go="onCatalogSelect"
+      @jump="jumpToPosition"
     />
 
     <ReaderSettings
       v-model:show="showSettings"
       :style="drawerStyle"
+      :is-comic="isComic"
+      :book-url="bookUrl"
       :is-paged="isPaged"
       :page-anim="pageAnim"
       :auto-running="autoRead.running.value"
@@ -195,6 +154,18 @@
     />
 
     <KeyBindingsModal v-model:show="showKeys" v-model:value="cfg.keys" />
+
+    <SelectionToolbar
+      v-if="!isComic && !loadingInit && !initError"
+      :book-name="readingBook.name" :book-url="bookUrl" :highlight-trigger="cfg.highlightTrigger ?? 'click'"
+      @busy="selectionBusy = $event" @speak="speakFrom" @replaced="stopSpeech"
+    />
+    <ReaderSpeech
+      v-if="!isComic" ref="speech" v-model="speechOpen" :chapter="curIndex"
+      :chapter-count="catalog.length" :load-segment="loadSegment" :go-chapter="goChapter"
+      @position="onSpeechPosition"
+    />
+    <ReaderImage v-if="imageUrl" :src="imageUrl" @close="imageUrl = ''" />
   </div>
 </template>
 
@@ -202,24 +173,13 @@
 import {
   computed,
   nextTick,
+  onBeforeUnmount,
   onMounted,
-  onUnmounted,
   ref,
   watch,
 } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
-import {
-  ArrowLeft,
-  ArrowUp,
-  Close,
-  FullScreen,
-  List,
-  Moon,
-  Setting,
-  Sunny,
-  VideoPause,
-  VideoPlay,
-} from '@element-plus/icons-vue'
+import { ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
 import API, { legado_http_entry_point } from '@api'
 import ChapterBody from '@/components/reader/ChapterBody.vue'
 import AutoReadBar from '@/components/reader/AutoReadBar.vue'
@@ -227,8 +187,18 @@ import ReaderSettings from '@/components/reader/ReaderSettings.vue'
 import CustomThemeModal from '@/components/reader/CustomThemeModal.vue'
 import KeyBindingsModal from '@/components/reader/KeyBindingsModal.vue'
 import TocDrawer from '@/components/reader/TocDrawer.vue'
-import type { Segment } from '@/components/reader/types'
+import ReaderMenu from '@/components/reader/ReaderMenu.vue'
+import ReaderSpeech from '@/components/reader/ReaderSpeech.vue'
+import ReaderImage from '@/components/reader/ReaderImage.vue'
+import SelectionToolbar from '@/components/reader/SelectionToolbar.vue'
+import { provideReaderNotes, type ReaderPosition } from '@/components/reader/readerNotes'
+import { useReaderContent } from '@/composables/useReaderContent'
+import { useThemeFollow } from '@/composables/useThemeFollow'
+import { useReaderThemeColor } from '@/composables/useUiTheme'
+import { paragraphRange } from '@/utils/readerRange'
+import { isLight, mix } from '@/utils/color'
 import { useBookStore } from '@/store/bookStore'
+import type { BookProgress } from '@/book'
 import {
   customFontId,
   customThemeKey,
@@ -255,7 +225,17 @@ const router = useRouter()
 const catalog = computed(() => store.catalog)
 const readingBook = computed(() => store.readingBook)
 
-const mode = computed(() => cfg.mode)
+const readerEl = ref<HTMLElement | null>(null)
+const bookUrl = sessionStorage.getItem('bookUrl') ?? ''
+const shelfBook = computed(() => store.shelf.find(book => book.bookUrl === bookUrl))
+const originName = computed(() => shelfBook.value?.originName || sessionStorage.getItem('bookOriginName') || '')
+// 本地 PDF 由 APK 返回逐页图片，与漫画共用连续滚动排版。
+const isComic = computed(() => {
+  const type = shelfBook.value?.type ?? Number(sessionStorage.getItem('bookType'))
+  const origin = shelfBook.value?.origin || sessionStorage.getItem('bookOrigin')
+  return !!(type & 64) || ((!!(type & 256) || origin === 'loc_book') && /\.pdf$/i.test(originName.value))
+})
+const mode = computed(() => isComic.value ? 'scroll' : cfg.mode)
 const isPaged = computed(() => mode.value === 'page' || mode.value === 'vpage')
 const isVertical = computed(() => mode.value === 'vpage')
 const pageAnim = computed<PageAnim>(() => cfg.pageAnim ?? 'slide')
@@ -280,7 +260,9 @@ const theme = computed(
     readerThemes.find(t => t.key === cfg.theme) ??
     readerThemes[0],
 )
-const isNight = computed(() => cfg.theme === 'night')
+const isNight = computed(() => !isLight(theme.value.bg))
+const themeFollow = useThemeFollow(cfg)
+useReaderThemeColor(() => theme.value.bg)
 
 const cssVars = computed(() => ({
   '--r-bg': theme.value.bg,
@@ -302,16 +284,20 @@ const cssVars = computed(() => ({
   '--r-title-bottom': `${cfg.titleBottom ?? 1.2}em`,
 }))
 
-const panelStyle = computed(() => ({
-  background: theme.value.panel,
-  color: theme.value.text,
-}))
-
 const drawerStyle = computed(() => ({
-  ...panelStyle.value,
+  colorScheme: isNight.value ? 'dark' : 'light',
+  '--el-bg-color': theme.value.panel,
+  '--el-bg-color-overlay': theme.value.panel,
+  '--el-fill-color-blank': theme.value.panel,
+  '--el-text-color-primary': theme.value.text,
+  '--el-text-color-regular': theme.value.text,
+  '--el-text-color-secondary': mix(theme.value.text, theme.value.panel, 0.25),
+  '--el-fill-color-light': mix(theme.value.panel, theme.value.text, 0.08),
+  '--el-border-color': mix(theme.value.panel, theme.value.text, 0.24),
+  '--el-color-primary': isNight.value ? '#d4a15c' : '#9c6b30',
   '--app-text': theme.value.text,
-  '--app-text-2': theme.value.text,
-  '--app-text-3': theme.value.text,
+  '--app-text-2': mix(theme.value.text, theme.value.panel, 0.2),
+  '--app-text-3': mix(theme.value.text, theme.value.panel, 0.28),
   '--app-surface': theme.value.panel,
   '--app-surface-2': isNight.value ? 'rgba(255,255,255,.07)' : 'rgba(0,0,0,.05)',
   '--app-border': isNight.value ? 'rgba(255,255,255,.14)' : 'rgba(0,0,0,.1)',
@@ -320,19 +306,15 @@ const drawerStyle = computed(() => ({
   '--app-accent-soft': isNight.value ? 'rgba(212,161,92,.18)' : 'rgba(156,107,48,.12)',
 }))
 
-const toggleNight = () => {
-  if (cfg.theme === 'night') {
-    const day = cfg.dayTheme
-    const valid =
-      day &&
-      (readerThemes.some(t => t.key === day) ||
-        (cfg.customThemes ?? []).some(c => customThemeKey(c.id) === day))
-    cfg.theme = valid ? day! : 'paper'
-  } else {
-    cfg.dayTheme = cfg.theme
-    cfg.theme = 'night'
+// Element Plus 的下拉框和嵌套弹窗挂在 body 上，需要与正文使用同一套面板颜色。
+const previousPalette = new Map<string, string>()
+watch(drawerStyle, palette => {
+  for (const [property, value] of Object.entries(palette)) {
+    const key = property === 'colorScheme' ? 'color-scheme' : property
+    if (!previousPalette.has(key)) previousPalette.set(key, document.body.style.getPropertyValue(key))
+    document.body.style.setProperty(key, value)
   }
-}
+}, { immediate: true })
 
 // 自定义主题
 const showThemeEditor = ref(false)
@@ -369,112 +351,125 @@ const showToc = ref(false)
 const showSettings = ref(false)
 const showKeys = ref(false)
 
-const contentCache = new Map<number, Segment>()
-const pending = new Map<number, Promise<Segment>>()
+const initError = ref('')
+const reloading = ref(false)
+let interruptedResume: { index: number; offset: number } | undefined
+const selectionBusy = ref(false)
+const speechOpen = ref(false)
+const speech = ref<InstanceType<typeof ReaderSpeech>>()
+const imageUrl = ref('')
+const { highlights } = provideReaderNotes(() => bookUrl, () => catalog.value)
+const { loadSegment, isCached, preload, prefetch, invalidate } = useReaderContent(
+  () => bookUrl, () => catalog.value, cfg, () => isComic.value,
+)
+const imgSrc = (src: string) => /^data:image\//i.test(src)
+  ? src : API.getProxyImageUrl(bookUrl, src, isComic.value ? Math.max(cfg.width, 860) : cfg.width)
 
-const stripHtml = (s: string) => s.replace(/<[^>]+>/g, '')
-const textLength = (seg?: Segment | null) =>
-  seg ? seg.paras.reduce((n, p) => n + stripHtml(p).length, 0) : 0
-
-const loadSegment = (index: number): Promise<Segment> => {
-  const cached = contentCache.get(index)
-  if (cached) return Promise.resolve(cached)
-  const running = pending.get(index)
-  if (running) return running
-
-  const chapter = catalog.value[index]
-  if (!chapter) {
-    return Promise.resolve({ index, title: '', paras: [], error: '章节不存在' })
-  }
-  const task = API.getBookContent(readingBook.value.bookUrl as string, chapter.index)
-    .then(res => {
-      const seg: Segment = res.data.isSuccess
-        ? {
-            index,
-            title: chapter.title,
-            paras: String(res.data.data ?? '')
-              .split(/\n+/)
-              .map(s => s.trim())
-              .filter(Boolean),
-          }
-        : { index, title: chapter.title, paras: [], error: res.data.errorMsg }
-      contentCache.set(index, seg)
-      if (contentCache.size > 10) {
-        const first = contentCache.keys().next().value
-        if (first !== undefined) contentCache.delete(first)
-      }
-      return seg
-    })
-    .catch(e => ({
-      index,
-      title: chapter.title,
-      paras: [],
-      error: (e as Error).message || '加载失败',
-    }))
-    .finally(() => pending.delete(index))
-  pending.set(index, task)
-  return task
-}
-
-const isCached = (index: number) => contentCache.has(index)
-const prefetch = (index: number) => {
-  if (index < 0 || index >= catalog.value.length || isCached(index)) return
-  void loadSegment(index)
-}
-const preload = prefetch
-
-const imgSrc = (src: string) =>
-  API.getProxyImageUrl(readingBook.value.bookUrl as string, src, cfg.width)
-
-const reloadChapter = (index: number) => {
-  contentCache.delete(index)
-  if (isPaged.value) {
-    void openPage(index, curPos.value)
-  } else {
-    void openScroll(index, curPos.value)
+async function reloadChapter(index: number) {
+  if (reloading.value) return
+  reloading.value = true
+  stopSpeech()
+  const pos = index === curIndex.value ? curPos.value : 0
+  invalidate(index)
+  try {
+    await goChapter(index, pos)
+    restoreSavedOffset()
+  } finally {
+    reloading.value = false
   }
 }
 
-const onImgLoad = () => {
-  if (isPaged.value) void measurePages()
+function onImgLoad() {
+  if (isPaged.value) onPagedResize()
 }
 
 
 // ---------- 进度 ----------
 
-let saveTimer: ReturnType<typeof setTimeout> | null = null
-
-const scheduleSave = () => {
-  if (saveTimer) clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => saveProgress(), 1200)
+let saveTimer: ReturnType<typeof setTimeout> | undefined
+let ready = false
+let disposed = false
+let lastSaved = ''
+let sending = false
+let lastProgressTime = 0
+let lastInput = 0
+let following = false
+const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('legado-reader-progress') : null
+function noteInteraction() {
+  lastInput = Date.now()
+  following = false
 }
 
-const saveProgress = (force = false) => {
-  if (!catalog.value.length) return
-  const seg = isPaged.value
-    ? pageSeg.value
-    : segments.value.find(s => s.index === curIndex.value)
-  const len = textLength(seg)
-  const charPos = len > 0 ? Math.round((curPos.value / 10000) * len) : 0
-  const chapter = catalog.value[curIndex.value]
+function scheduleSave() {
+  if (!ready || disposed || saveTimer) return
+  saveTimer = setTimeout(() => saveProgress(), 600)
+}
+
+function saveProgress(leaving = false) {
+  clearTimeout(saveTimer)
+  saveTimer = undefined
+  if (!ready || disposed || following || readingBook.value.bookUrl !== bookUrl) return
+  const index = curIndex.value
+  const chapter = catalog.value[index]
+  const seg = currentSegment.value
+  if (!chapter || !seg || seg.index !== index || seg.error || seg.loading) return
+  const charPos = Math.round((seg.sourceLength ?? 0) * curPos.value / 10000)
+  const key = `${chapter.index}:${charPos}`
+  if (key === lastSaved && !(leaving && sending)) return
   const payload = {
     name: readingBook.value.name,
     author: readingBook.value.author,
-    durChapterIndex: curIndex.value,
+    durChapterIndex: chapter.index,
     durChapterPos: charPos,
     durChapterTime: Date.now(),
-    durChapterTitle: chapter?.title ?? '',
+    durChapterTitle: chapter.title,
   }
-  store.readingBook.chapterIndex = curIndex.value
-  store.readingBook.chapterPos = charPos
-  if (force && navigator.sendBeacon) {
-    navigator.sendBeacon(
-      new URL('saveBookProgress', legado_http_entry_point).toString(),
-      JSON.stringify(payload),
-    )
-  } else {
-    API.saveBookProgress(payload).catch(() => undefined)
+  Object.assign(readingBook.value, { chapterIndex: chapter.index, chapterPos: charPos })
+  if (shelfBook.value) Object.assign(shelfBook.value, payload)
+  sessionStorage.setItem('chapterIndex', String(chapter.index))
+  sessionStorage.setItem('chapterPos', String(charPos))
+  if (!sending || leaving) {
+    lastProgressTime = payload.durChapterTime
+    channel?.postMessage({ server: legado_http_entry_point, bookUrl, progress: payload })
   }
+  if (leaving && navigator.sendBeacon?.(
+    new URL('saveBookProgress', legado_http_entry_point), JSON.stringify(payload),
+  )) {
+    lastSaved = key
+    return
+  }
+  if (sending) { scheduleSave(); return }
+  sending = true
+  lastSaved = key
+  API.saveBookProgress(payload)
+    .then(({ data }) => { if (!data.isSuccess && lastSaved === key) lastSaved = '' })
+    .catch(() => { if (lastSaved === key) lastSaved = '' })
+    .finally(() => { sending = false })
+}
+
+async function followProgress(progress: BookProgress) {
+  const idle = () => ready && !disposed && !document.hidden && Date.now() - lastInput > 3000 &&
+    !blocking.value && !menuVisible.value && !autoRead.running.value && !spoken
+  if (!idle() || progress.durChapterTime <= lastProgressTime) return
+  const index = catalog.value.findIndex(ch => ch.index === progress.durChapterIndex)
+  if (index < 0) return
+  const seg = await loadSegment(index)
+  if (seg.error || !idle() || progress.durChapterTime <= lastProgressTime) return
+  const ratio = seg.sourceLength ? Math.min(10000, progress.durChapterPos * 10000 / seg.sourceLength) : 0
+  lastProgressTime = progress.durChapterTime
+  following = true
+  lastSaved = `${progress.durChapterIndex}:${progress.durChapterPos}`
+  if (index !== curIndex.value) await goChapter(index, ratio)
+  else if (isPaged.value) paged.seek(ratio)
+  else scroll.seek(ratio)
+  if (disposed || !following || lastProgressTime !== progress.durChapterTime) return
+  sessionStorage.setItem('chapterIndex', String(progress.durChapterIndex))
+  sessionStorage.setItem('chapterPos', String(progress.durChapterPos))
+  if (shelfBook.value) Object.assign(shelfBook.value, progress)
+}
+if (channel) channel.onmessage = ({ data }) => {
+  if (data?.server === legado_http_entry_point && data.bookUrl === bookUrl && data.progress)
+    void followProgress(data.progress)
 }
 
 // ---------- 分页 / 滚动 ----------
@@ -502,7 +497,6 @@ const {
   clipStyle,
   columnStyle,
   openPage,
-  measurePages,
   remeasure,
   onResize: onPagedResize,
   nextPage: nextPagedPage,
@@ -531,15 +525,23 @@ const {
   onTouchStart: onScrollerTouchStart,
   onTouchEnd: onScrollerTouchEnd,
   scrollBy,
-  rememberScrollTop,
 } = scroll
 
 
-// 正文里的 <img> 是 v-html 渲染的，用捕获阶段的 load 事件重新分页
-watch(columns, (el, old) => {
-  old?.removeEventListener('load', onImgLoad, true)
-  el?.addEventListener('load', onImgLoad, true)
-})
+const blocking = computed(() => showToc.value || showSettings.value || showKeys.value ||
+  showThemeEditor.value || selectionBusy.value || !!imageUrl.value || speechOpen.value)
+const pageSwipe = paged.useSwipe(readerEl, menuVisible, () => blocking.value)
+
+const currentSegment = computed(() => isPaged.value
+  ? pageSeg.value : segments.value.find(seg => seg.index === curIndex.value))
+function restoreSavedOffset() {
+  const seg = currentSegment.value
+  if (!interruptedResume || !seg || seg.index !== interruptedResume.index || seg.error || seg.loading) return
+  const pos = seg.sourceLength ? Math.min(10000, interruptedResume.offset / seg.sourceLength * 10000) : 0
+  interruptedResume = undefined
+  if (isPaged.value) paged.seek(pos)
+  else scroll.seek(pos)
+}
 
 const curTitle = computed(() =>
   isPaged.value ? pageSeg.value?.title ?? '' : catalog.value[curIndex.value]?.title ?? '',
@@ -567,32 +569,111 @@ const progressPercent = computed(() => {
 
 const goChapter = async (index: number, ratio = 0) => {
   if (index < 0 || index >= catalog.value.length) return
-  curPos.value = ratio
   if (isPaged.value) await openPage(index, ratio)
   else await openScroll(index, ratio)
 }
 
-const onCatalogSelect = (index: number) => {
-  showToc.value = false
+function stopSpeech() {
+  speech.value?.stop()
+  speechOpen.value = false
+}
+
+function onCatalogSelect(index: number) {
+  stopSpeech()
+  menuVisible.value = showToc.value = false
   void goChapter(index)
 }
 
-const onSliderChange = (value: number | number[]) => {
-  const index = Array.isArray(value) ? value[0] : value
-  if (index === curIndex.value) return
-  void goChapter(index)
+function seekInChapter(value: number) {
+  stopSpeech()
+  if (isPaged.value) paged.seekPage(value)
+  else scroll.seek(value)
 }
 
-const nextChapter = () => {
-  if (curIndex.value >= catalog.value.length - 1) return ElMessage.info('已经是最后一章了')
-  void goChapter(curIndex.value + 1)
+function nextChapter() {
+  if (curIndex.value + 1 < catalog.value.length) {
+    menuVisible.value = false
+    stopSpeech()
+    void goChapter(curIndex.value + 1)
+  }
 }
-const prevChapter = () => {
-  if (curIndex.value <= 0) return ElMessage.info('已经是第一章了')
-  void goChapter(curIndex.value - 1)
+function prevChapter() {
+  if (curIndex.value > 0) {
+    menuVisible.value = false
+    stopSpeech()
+    void goChapter(curIndex.value - 1)
+  }
 }
 const nextPage = () => (isPaged.value ? nextPagedPage() : scrollBy(1))
 const prevPage = () => (isPaged.value ? prevPagedPage() : scrollBy(-1))
+
+function chapterElement(chapter: number) {
+  return isPaged.value
+    ? (pageSeg.value?.index === chapter ? columns.value : null)
+    : scroll.segRefs.get(chapter)
+}
+
+let flashTimer: ReturnType<typeof setTimeout> | undefined
+let flashElement: HTMLElement | null = null
+function clearFlash() {
+  clearTimeout(flashTimer)
+  flashElement?.classList.remove('reader-hit')
+  flashElement = null
+  searchHighlight?.highlights?.delete('reader-search-hit')
+}
+const searchHighlight = typeof CSS === 'undefined' ? undefined : CSS as typeof CSS & {
+  highlights?: Map<string, unknown>
+}
+function flash(range: Range, element: HTMLElement) {
+  clearFlash()
+  const highlight = (window as Window & { Highlight?: new (range: Range) => unknown }).Highlight
+  if (searchHighlight?.highlights && highlight) {
+    searchHighlight.highlights.set('reader-search-hit', new highlight(range))
+  } else {
+    flashElement = element
+    element.classList.add('reader-hit')
+  }
+  flashTimer = setTimeout(clearFlash, 1800)
+}
+
+async function jumpToPosition(target: ReaderPosition) {
+  stopSpeech()
+  menuVisible.value = showToc.value = false
+  if (!chapterElement(target.chapter)) await goChapter(target.chapter)
+  await nextTick()
+  const root = chapterElement(target.chapter)
+  if (!root) return
+  const range = paragraphRange(root, target.para, target.offset, target.length)
+  if (!range) return
+  ;(isPaged.value ? paged : scroll).reveal(range)
+  const el = root.querySelector<HTMLElement>(`[data-reader-para="${target.para}"]`)
+  if (el) flash(range, el)
+}
+
+let spoken: HTMLElement | null = null
+function onSpeechPosition(target: { chapter: number; paragraph: number } | null) {
+  spoken?.classList.remove('speaking')
+  spoken = null
+  if (!target) return
+  const root = chapterElement(target.chapter)
+  const el = root?.querySelector<HTMLElement>(`[data-reader-para="${target.paragraph}"]`)
+  if (!el || !root) return
+  spoken = el
+  el.classList.add('speaking')
+  const range = paragraphRange(root, target.paragraph)
+  if (range) (isPaged.value ? paged : scroll).reveal(range)
+}
+function openSpeech() {
+  stopAutoRead()
+  menuVisible.value = false
+  speechOpen.value = true
+  speech.value?.startVisible()
+}
+function speakFrom(pos: ReaderPosition) {
+  stopAutoRead()
+  menuVisible.value = false
+  speech.value?.startAt(pos.chapter, pos.para, pos.offset)
+}
 
 const openToc = () => {
   showSettings.value = false
@@ -616,18 +697,16 @@ const autoRead = useAutoRead({
       )
     }
     const s = scroller.value
-    if (!s) return false
-    return (
-      curIndex.value >= catalog.value.length - 1 &&
-      s.scrollTop + s.clientHeight >= s.scrollHeight - 2
-    )
+    const last = segments.value[segments.value.length - 1]
+    if (!s || !last || last.loading || last.error || last.index !== catalog.value.length - 1) return false
+    const end = scroll.segRefs.get(last.index)?.getBoundingClientRect().bottom
+    return end !== undefined && end <= s.getBoundingClientRect().bottom - 24
   },
   blocked: () =>
     autoPaused.value ||
     menuVisible.value ||
-    showToc.value ||
-    showSettings.value ||
-    showKeys.value ||
+    blocking.value ||
+    pageLoading.value ||
     document.visibilityState !== 'visible',
   onEnd: () => ElMessage.info('已经读到最后了，自动阅读已停止'),
 })
@@ -648,7 +727,8 @@ const autoProgress = computed(() =>
 )
 
 const startAutoRead = () => {
-  menuVisible.value = false
+  stopSpeech()
+  showSettings.value = menuVisible.value = false
   autoPaused.value = false
   autoRead.start()
 }
@@ -656,7 +736,6 @@ const stopAutoRead = () => {
   autoRead.stop()
   autoPaused.value = false
 }
-const toggleAutoRead = () => (autoRead.running.value ? stopAutoRead() : startAutoRead())
 
 const autoFaster = (faster: boolean) => {
   if (isPaged.value) {
@@ -678,8 +757,16 @@ useWakeLock(() => cfg.keepScreenOn !== false)
 // ---------- 点击 / 滚轮 / 滑动 / 按键 ----------
 
 const onTap = (e: MouseEvent) => {
-  if ((e.target as HTMLElement).closest('a,button,img.clickable,.auto-bar')) return
-  if (Date.now() - lastSwipe < 400) return
+  if (e.defaultPrevented || loadingInit.value || initError.value || pageSwipe.wasRecentlySwiped()) return
+  const target = e.target as HTMLElement
+  if (target.closest('a,button') || (cfg.highlightTrigger !== 'off' && target.closest('[data-reader-mark]'))) return
+  if (!window.getSelection()?.isCollapsed || selectionBusy.value) return
+  if (target instanceof HTMLImageElement && !isComic.value) {
+    imageUrl.value = target.currentSrc || target.src
+    return
+  }
+  if (speechOpen.value) { speechOpen.value = false; return }
+  if (blocking.value || pageSwipe.zoomed.value) return
   const w = window.innerWidth
   const hgt = window.innerHeight
   const x = e.clientX
@@ -690,7 +777,6 @@ const onTap = (e: MouseEvent) => {
   }
   if (isVertical.value || !isPaged.value) {
     if (x > w * 0.3 && x < w * 0.7 && y > hgt * 0.3 && y < hgt * 0.7) {
-      rememberScrollTop()
       menuVisible.value = true
       return
     }
@@ -708,36 +794,21 @@ const onTap = (e: MouseEvent) => {
 
 let lastWheel = 0
 const onWheel = (e: WheelEvent) => {
-  if (!isPaged.value || Math.abs(e.deltaY) < 10 || Date.now() - lastWheel < 350) return
+  if (!isPaged.value || blocking.value || pageSwipe.zoomed.value || e.ctrlKey || Date.now() - lastWheel < 350) return
+  const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY
+  if (Math.abs(delta) < 10) return
   lastWheel = Date.now()
-  e.deltaY > 0 ? nextPage() : prevPage()
-}
-
-let touchStart: { x: number; y: number } | null = null
-let lastSwipe = 0
-const onTouchStart = (e: TouchEvent) => {
-  const p = e.touches[0]
-  touchStart = p ? { x: p.clientX, y: p.clientY } : null
-}
-const onTouchEnd = (e: TouchEvent) => {
-  const p = e.changedTouches[0]
-  if (!touchStart || !p || !isPaged.value) return
-  const dx = p.clientX - touchStart.x
-  const dy = p.clientY - touchStart.y
-  touchStart = null
-  const [main, cross] = isVertical.value ? [dy, dx] : [dx, dy]
-  if (Math.abs(main) < 50 || Math.abs(main) < Math.abs(cross)) return
-  lastSwipe = Date.now()
-  if (menuVisible.value) menuVisible.value = false
-  main < 0 ? nextPage() : prevPage()
+  delta > 0 ? nextPage() : prevPage()
 }
 
 const onKey = (e: KeyboardEvent) => {
+  noteInteraction()
   const target = e.target as HTMLElement | null
-  if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable) {
-    return
-  }
-  if (showKeys.value || showThemeEditor.value) return
+  if (e.defaultPrevented || e.isComposing || loadingInit.value || initError.value ||
+      target?.closest('input,textarea,select,[contenteditable="true"],[role="slider"],[role="dialog"],dialog')) return
+  if (e.key === 'Escape' && speechOpen.value) { speechOpen.value = false; return }
+  if (blocking.value || (!window.getSelection()?.isCollapsed) ||
+      ((e.key === ' ' || e.key === 'Enter') && target?.closest('button,a'))) return
   if (e.key === 'Escape') {
     menuVisible.value = false
     return
@@ -747,6 +818,7 @@ const onKey = (e: KeyboardEvent) => {
   const action = findAction(cfg.keys, key)
   if (!action) return
   if (!isPaged.value && (key === 'ArrowUp' || key === 'ArrowDown') && (action === 'nextPage' || action === 'prevPage')) {
+    scroll.beginMenuScroll()
     return
   }
   e.preventDefault()
@@ -774,6 +846,11 @@ const onKey = (e: KeyboardEvent) => {
 
 // ---------- 导航 ----------
 
+function goBack() {
+  if (router.options.history.state.back) router.back()
+  else void router.replace('/')
+}
+
 const toBook = () => {
   router.push({ path: '/book', query: { url: readingBook.value.bookUrl } })
 }
@@ -787,17 +864,26 @@ const onResize = () => {
 }
 
 const onVisibilityChange = () => {
-  if (document.visibilityState === 'hidden') saveProgress(true)
+  if (document.hidden) {
+    saveProgress(true)
+  } else if (ready) {
+    void API.getBookShelf().then(({ data }) => {
+      const remote = data.isSuccess && data.data.find(book => book.bookUrl === bookUrl)
+      if (remote) void followProgress(remote)
+    }).catch(() => undefined)
+  }
 }
-const onBeforeUnload = () => saveProgress(true)
+const onPageHide = () => saveProgress(true)
 
 watch(
   () => cfg.fontFamily,
   async family => {
     const id = customFontId(family)
     if (id && (await loadCustomFont(id))) {
-      if (isPaged.value) await nextTick()
-      await remeasure()
+      if (isPaged.value) {
+        await nextTick()
+        await remeasure()
+      }
     }
   },
   { immediate: true },
@@ -817,6 +903,7 @@ watch(
     cfg.titleSize,
     cfg.titleTop,
     cfg.titleBottom,
+    pageSeg.value?.paras,
   ],
   async () => {
     if (!isPaged.value) return
@@ -830,74 +917,73 @@ watch(mode, () => {
   void goChapter(curIndex.value, curPos.value)
 })
 
-watch(curIndex, v => (store.readingBook.chapterIndex = v))
-
-onMounted(async () => {
-  await readerStore.loadRemote()
-
-  const bookUrl = sessionStorage.getItem('bookUrl')
+async function openReader(preferences?: Promise<void>) {
   const name = sessionStorage.getItem('bookName')
   const author = sessionStorage.getItem('bookAuthor')
-  const index = Number(sessionStorage.getItem('chapterIndex') || 0)
-  const pos = Number(sessionStorage.getItem('chapterPos') || 0)
-  const isSearchBook = sessionStorage.getItem('isSeachBook') === 'true'
-
   if (!bookUrl || !name || author === null) {
-    ElMessage.warning('书籍信息为空，即将返回书架')
-    setTimeout(() => router.replace('/'), 500)
+    void router.replace('/')
     return
   }
-
+  ready = false
+  initError.value = ''
+  loadingInit.value = true
   const book = {
-    bookUrl,
-    name,
-    author,
-    chapterIndex: index,
-    chapterPos: pos,
-    isSeachBook: isSearchBook,
+    bookUrl, name, author,
+    chapterIndex: Number(sessionStorage.getItem('chapterIndex')) || 0,
+    chapterPos: Number(sessionStorage.getItem('chapterPos')) || 0,
+    origin: shelfBook.value?.origin ?? sessionStorage.getItem('bookOrigin') ?? '',
+    isSeachBook: sessionStorage.getItem('isSeachBook') === 'true',
   }
+  store.setReadingBook(book)
+  try {
+    const [chapters] = await Promise.all([store.loadWebCatalog(book), preferences])
+    if (disposed) return
+    themeFollow.start()
+    lastProgressTime = shelfBook.value?.durChapterTime ?? 0
+    if (!chapters.length) throw new Error('本书暂无章节')
+    const exact = chapters.findIndex(ch => ch.index === book.chapterIndex)
+    curIndex.value = exact >= 0 ? exact : Math.max(0, Math.min(chapters.length - 1, book.chapterIndex))
+    interruptedResume = book.chapterPos > 0 ? { index: curIndex.value, offset: book.chapterPos } : undefined
+    loadingInit.value = false
+    await nextTick()
+    await goChapter(curIndex.value)
+    if (disposed) return
+    restoreSavedOffset()
+    ready = true
+    scheduleSave()
+  } catch (error) {
+    if (!disposed) initError.value = error instanceof Error && error.message ? error.message : '获取目录失败'
+  } finally {
+    loadingInit.value = false
+  }
+}
 
+onMounted(async () => {
   onResize()
   window.addEventListener('resize', onResize)
   window.addEventListener('keydown', onKey)
-  window.addEventListener('beforeunload', onBeforeUnload)
+  window.addEventListener('pagehide', onPageHide)
   document.addEventListener('visibilitychange', onVisibilityChange)
-
-  try {
-    const chapters = await store.loadWebCatalog(book)
-    store.setReadingBook(book)
-    curIndex.value = Math.min(Math.max(0, index), Math.max(0, chapters.length - 1))
-
-    // 先加载本章，用正文长度把 App 的字符进度换算成 0..10000 的比例
-    const seg = await loadSegment(curIndex.value)
-    const len = textLength(seg)
-    const ratio = len > 0 ? Math.min(10000, (pos / len) * 10000) : 0
-
-    loadingInit.value = false
-    await nextTick()
-    if (isPaged.value) await openPage(curIndex.value, ratio)
-    else await openScroll(curIndex.value, ratio)
-
-    document.title = `${name} | ${chapters[curIndex.value]?.title ?? ''}`
-  } catch {
-    ElMessage.error('获取目录失败')
-    loadingInit.value = false
-  }
+  await openReader(readerStore.loadRemote())
 })
 
-onUnmounted(() => {
+onBeforeUnmount(() => {
+  saveProgress(true)
+  disposed = true
+  channel?.close()
+  clearFlash()
+  for (const [key, value] of previousPalette) document.body.style.setProperty(key, value)
   window.removeEventListener('resize', onResize)
   window.removeEventListener('keydown', onKey)
-  window.removeEventListener('beforeunload', onBeforeUnload)
+  window.removeEventListener('pagehide', onPageHide)
   document.removeEventListener('visibilitychange', onVisibilityChange)
-  saveProgress(true)
   readerStore.flush()
 })
 
 // 搜索书未加入书架时，离开前询问
 const addToBookShelfConfirm = async () => {
   const book = store.readingBook
-  if (book.isSeachBook !== true) return
+  if (book.bookUrl !== bookUrl || book.isSeachBook !== true) return
   try {
     await ElMessageBox.confirm(`是否将《${book.name}》放入书架？`, '放入书架', {
       confirmButtonText: '放入书架',
@@ -939,6 +1025,15 @@ onBeforeRouteLeave(async () => {
   inset: 0;
 }
 
+.reader-error { flex-direction: column; padding: 0 16px; text-align: center; }
+.reader.mode-page, .pager { touch-action: pan-y pinch-zoom; }
+.reader.mode-vpage, .pager.vertical { touch-action: pan-x pinch-zoom; }
+.reader.zoomed, .reader.zoomed .pager, .pager.selecting { touch-action: auto; }
+
+.reader :deep(.speaking), .reader :deep(.reader-hit) { background-color: var(--app-accent-soft); }
+.reader :deep(::highlight(reader-search-hit)) { background-color: #f0c453a6; color: inherit; }
+.reader:not(.comic) :deep(.para-img), .reader:not(.comic) :deep(.inline-img) { cursor: zoom-in; }
+
 .spinner {
   width: 16px;
   height: 16px;
@@ -958,6 +1053,7 @@ onBeforeRouteLeave(async () => {
   height: 100%;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
 }
 
 .paper {
@@ -980,15 +1076,22 @@ onBeforeRouteLeave(async () => {
 }
 
 .chapter-end {
+  min-height: 100vh;
+  min-height: 100dvh;
   text-align: center;
   padding: 24px 0 120px;
   font-size: 13px;
   opacity: 0.6;
 }
 
-.muted {
-  opacity: 0.6;
+.reader.comic .paper { padding: 0; max-width: min(100%, 860px); }
+.reader.comic .chapter { padding: 0 0 6px; }
+.reader.comic :deep(.chapter-title) {
+  display: block; margin: 0; padding: 10px 14px;
+  font: 500 13px/1.4 var(--app-font); opacity: .65;
 }
+.reader.comic :deep(.para-img) { width: 100%; min-height: 120px; margin: 0; border-radius: 0; }
+.reader.comic :deep(.para) { padding: 0 14px; font-size: 14px; }
 
 /* ---------- 翻页 ---------- */
 
@@ -1077,15 +1180,26 @@ onBeforeRouteLeave(async () => {
   background-color: var(--r-bg);
 }
 
+.page-chapter-hint {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  justify-content: center; align-items: center; gap: 10px; color: var(--r-text);
+  padding: 40px 28px; text-align: center; pointer-events: none;
+}
+.page-chapter-hint.transparent { z-index: 2; background: transparent; }
+.page-chapter-hint :deep(.hint-label) { font-size: 13px; opacity: .6; }
+.page-chapter-hint :deep(.hint-title) { max-width: 82%; font-size: 16px; font-weight: 500; }
+
 .pager.vertical .columns {
   height: auto;
   column-fill: initial;
   display: flow-root;
 }
 
-.columns :deep(.para-img) {
-  max-height: 80vh;
+.columns :deep(img) {
+  max-width: 100%;
+  max-height: var(--page-h, 80vh);
   break-inside: avoid;
+  object-fit: contain;
 }
 
 .pager.vertical .columns :deep(.para-img) {
@@ -1102,125 +1216,6 @@ onBeforeRouteLeave(async () => {
   justify-content: space-between;
   gap: 16px;
   font-size: 12px;
-  opacity: 0.55;
-}
-
-/* ---------- 菜单 ---------- */
-
-.topbar,
-.bottombar {
-  position: fixed;
-  left: 0;
-  right: 0;
-  z-index: 20;
-  background: var(--r-panel);
-  color: var(--r-text);
-  box-shadow: 0 0 12px rgba(0, 0, 0, 0.12);
-}
-
-.topbar {
-  top: 0;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 8px 10px;
-  padding-top: calc(8px + env(safe-area-inset-top));
-}
-
-.titles {
-  flex: 1;
-  min-width: 0;
-  text-align: center;
-  line-height: 1.25;
-}
-
-.book-name {
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.chapter-name {
-  font-size: 12px;
-  opacity: 0.7;
-}
-
-.bottombar {
-  bottom: 0;
-  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
-}
-
-.icon-btn,
-.text-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font-size: 13px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  opacity: 0.85;
-}
-
-.icon-btn:hover,
-.text-btn:hover {
-  background: rgba(128, 128, 128, 0.14);
-  opacity: 1;
-}
-
-.text-btn:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
-.progress-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 720px;
-  margin: 0 auto;
-}
-
-.chapter-slider {
-  flex: 1;
-}
-
-.progress-row :deep(.el-slider__runway) {
-  margin: 0;
-}
-
-.tool-row {
-  display: flex;
-  justify-content: space-around;
-  max-width: 520px;
-  margin: 6px auto 2px;
-}
-
-.tool {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font-size: 11px;
-  cursor: pointer;
-  padding: 4px 10px;
-  border-radius: 8px;
-  opacity: 0.85;
-}
-
-.tool:hover {
-  background: rgba(128, 128, 128, 0.14);
-  opacity: 1;
-}
-
-.progress-text {
-  text-align: center;
-  font-size: 11px;
   opacity: 0.55;
 }
 
@@ -1255,44 +1250,7 @@ onBeforeRouteLeave(async () => {
   opacity: 1;
 }
 
-/* ---------- 抽屉 ---------- */
-
-.drawer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  font-size: 14px;
-  font-weight: 600;
-  border-bottom: 1px solid rgba(128, 128, 128, 0.16);
-}
-
-.reader-drawer-toc :deep(.el-drawer__body) {
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-/* ---------- 动画 ---------- */
-
-.slide-down-enter-active,
-.slide-down-leave-active,
-.slide-up-enter-active,
-.slide-up-leave-active {
-  transition: transform 0.2s ease, opacity 0.2s ease;
-}
-
-.slide-down-enter-from,
-.slide-down-leave-to {
-  transform: translateY(-100%);
-  opacity: 0;
-}
-
-.slide-up-enter-from,
-.slide-up-leave-to {
-  transform: translateY(100%);
-  opacity: 0;
-}
+.side-nav button:disabled { opacity: .25; cursor: default; }
 
 @media (max-width: 799px) {
   .reader {

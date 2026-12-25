@@ -100,42 +100,14 @@ export const useBookStore = defineStore('book', {
       ElMessage.error(errorMsg ?? '后端返回格式错误！')
       return this.shelf
     },
-    /** 从后端加载书籍目录，优先返回内存缓存 */
+    /** 打开阅读页时使用服务端最新目录，迟到的响应不替换其他书的目录。 */
     async loadWebCatalog(
       book: typeof this.readingBook,
     ): Promise<BookChapter[]> {
-      const { bookUrl, name, chapterIndex } = book
-      const fetchChapterList_promise = API.getChapterList(
-        bookUrl as string,
-      ).then(res => {
-        const { isSuccess, data, errorMsg } = res.data
-        if (isSuccess === false) {
-          ElMessage.error(errorMsg)
-          throw new Error()
-        }
-        if (
-          bookUrl === this.readingBook.bookUrl &&
-          data.length !== this.catalog.length &&
-          data.length > 0 &&
-          this.catalog.length > 0
-        ) {
-          ElMessage.info(`书籍${name}: 章节目录已更新`)
-        }
-        this.catalog = data
-        console.log(`书籍${name}: 章节目录已更新`)
-        return this.catalog
-      })
-      if (
-        bookUrl === this.readingBook.bookUrl &&
-        this.catalog.length > 0 &&
-        this.catalog.length - 1 >= chapterIndex
-      ) {
-        console.log(`返回书籍《${name}》 缓存的章节目录`)
-        return this.catalog
-      } else {
-        console.log(`从阅读后端获取书籍《${name}》 章节目录数据...`)
-        return await fetchChapterList_promise
-      }
+      const { data } = await API.getChapterList(book.bookUrl)
+      if (!data.isSuccess) throw new Error(data.errorMsg || '获取目录失败')
+      if (this.readingBook.bookUrl === book.bookUrl) this.catalog = data.data
+      return data.data
     },
     setPopCataVisible(visible: boolean) {
       this.popCataVisible = visible

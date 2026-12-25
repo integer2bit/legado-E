@@ -10,10 +10,14 @@
   >
     <div class="toc">
       <div class="toc-head">
-        <span>目录（{{ chapters.length }}）</span>
+        <div class="tabs" aria-label="阅读导航">
+          <button v-for="item in tabs" :key="item" :aria-pressed="tab === item"
+            @click="tab = item">{{ item }}<template v-if="item === '目录'">（{{ chapters.length }}）</template></button>
+        </div>
         <button class="close" title="关闭" @click="visible = false">×</button>
       </div>
 
+      <template v-if="tab === '目录'">
       <div class="toc-search">
         <el-input
           v-model="keyword"
@@ -42,6 +46,13 @@
         :estimate-size="42"
         :extra-props="{ curIndex, goto }"
       />
+      </template>
+      <ReaderNoteList v-if="visible && (tab === '书签' || tab === '标注')" :key="tab + scope" :load-segment="loadSegment"
+        :kind="tab === '书签' ? 'bookmark' : 'highlight'" @jump="jump" />
+      <section v-show="tab === '书内搜索'" class="search-panel">
+        <ReaderBookSearch :key="scope" :chapters="chapters" :load-segment="loadSegment"
+          :active="visible && tab === '书内搜索'" @jump="jump" />
+      </section>
     </div>
   </el-drawer>
 </template>
@@ -53,16 +64,25 @@ import VirtualList from 'vue3-virtual-scroll-list'
 import TocItem from '@/components/reader/TocItem.vue'
 import type { TocEntry } from '@/components/reader/tocTypes'
 import type { BookChapter } from '@/book'
+import ReaderBookSearch from './ReaderBookSearch.vue'
+import ReaderNoteList from './ReaderNoteList.vue'
+import { useReaderNotes, type ReaderPosition } from './readerNotes'
+import type { Segment } from './types'
+const { scope } = useReaderNotes()
+const tabs = ['目录', '书签', '标注', '书内搜索'] as const
+const tab = ref<typeof tabs[number]>('目录')
 
 const props = defineProps<{
   show: boolean
   chapters: BookChapter[]
   curIndex: number
+  loadSegment: (index: number) => Promise<Segment>
 }>()
 
 const emit = defineEmits<{
   'update:show': [boolean]
   go: [pos: number]
+  jump: [position: ReaderPosition]
 }>()
 
 const visible = computed({
@@ -89,6 +109,11 @@ const goto = (pos: number) => {
   emit('go', pos)
 }
 
+function jump(position: ReaderPosition) {
+  visible.value = false
+  emit('jump', position)
+}
+
 const scrollToTop = () => {
   const el = listRef.value?.$el
   if (el) el.scrollTop = 0
@@ -100,11 +125,7 @@ const scrollToCurrent = () => {
   if (index < 0) return
   const el = listRef.value?.$el
   if (!el) return
-  // 抽屉刚打开时虚拟列表可能还没测量出高度，稍后再试一次
-  if (!el.clientHeight) {
-    setTimeout(scrollToCurrent, 80)
-    return
-  }
+  if (!el.clientHeight) return
   const rowHeight = 42
   const center = index * rowHeight - el.clientHeight / 2 + rowHeight / 2
   el.scrollTop = Math.max(0, center)
@@ -126,6 +147,10 @@ const onOpened = () => {
   nextTick(() => setTimeout(scrollToCurrent, 60))
 }
 
+watch(tab, value => {
+  if (value === '目录') nextTick(locateCurrent)
+})
+
 // 搜索：有关键词时回到顶部，清空后回到当前章
 watch(keyword, k => {
   nextTick(() => (k.trim() ? scrollToTop() : scrollToCurrent()))
@@ -133,11 +158,19 @@ watch(keyword, k => {
 </script>
 
 <style scoped>
+.tabs { display:flex; flex-wrap:wrap; gap:2px; }
+.tabs button { border:0; border-bottom:2px solid transparent; background:transparent; color:inherit; padding:6px; cursor:pointer; }
+.tabs button[aria-pressed="true"] { border-color:currentColor; font-weight:600; }
+.search-panel { display:flex; flex-direction:column; min-height:0; }
 .reader-drawer-toc {
   max-width: 88vw;
 }
 
 .toc {
+  --el-bg-color: var(--app-surface);
+  --el-text-color-primary: var(--app-text);
+  --el-text-color-regular: var(--app-text);
+  --el-fill-color-blank: var(--app-surface);
   display: flex;
   flex-direction: column;
   height: 100%;

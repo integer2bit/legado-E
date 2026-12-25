@@ -1,7 +1,8 @@
 import { nextTick, onBeforeUnmount, ref, watch, type Ref } from 'vue'
+import { ChapterPosition, firstRect } from './chapterPosition'
 import type { BookChapter } from '@/book'
 import type { Segment } from '@/components/reader/types'
-import { animateScrollBy } from '@/utils/animateScroll'
+import { animateScrollBy, cancelScrollAnimation } from '@/utils/animateScroll'
 
 /**
  * 阅读页的上下滚动模式：连续显示多章，滚到底部附近接上下一章、滚到顶部附近接上上一章，
@@ -26,14 +27,69 @@ export function useScrollMode(d: {
   const segRefs = new Map<number, HTMLElement>()
 
   function setSegRef(index: number, el: any) {
-    if (el) segRefs.set(index, el as HTMLElement)
-    else segRefs.delete(index)
+    if (el) {
+      segRefs.set(index, el as HTMLElement)
+      scrollerObserver?.observe(el)
+    } else {
+      const old = segRefs.get(index)
+      if (old) {
+        indexes.get(old)?.dispose()
+        scrollerObserver?.unobserve(old)
+      }
+      segRefs.delete(index)
+    }
   }
 
   let openSeq = 0
+  let opening = false
+  const indexes = new WeakMap<HTMLElement, ChapterPosition>()
+  function bodyIndex(el: HTMLElement) {
+    let index = indexes.get(el)
+    if (!index) {
+      index = new ChapterPosition(el)
+      indexes.set(el, index)
+    }
+    return index
+  }
+
+  function invalidate() {
+    ++openSeq
+    cancelScrollAnimation(scroller.value)
+    opening = false
+    loadingMore.value = false
+    loadingPrev.value = false
+  }
+  watch(d.active, active => { if (!active) invalidate() }, { flush: 'sync' })
+
+  function seek(pos: number) {
+    const s = scroller.value
+    const el = segRefs.get(d.curIndex.value)
+    if (!s || !el) return
+    cancelScrollAnimation(s)
+    const range = pos > 0 ? bodyIndex(el).rangeAt(pos) : null
+    const target = (range && firstRect(range)) || el.getBoundingClientRect()
+    s.scrollTop += target.top - s.getBoundingClientRect().top
+    observedTop = s.scrollTop
+    menuScrollStart = null
+    d.curPos.value = Math.max(0, Math.min(10000, pos))
+    d.scheduleSave()
+    checkLoadMore()
+    schedulePrepend()
+  }
+
+  function reveal(range: Range) {
+    const s = scroller.value
+    const rect = firstRect(range)
+    if (!s || !s.contains(range.commonAncestorContainer) || !rect) return
+    cancelScrollAnimation(s)
+    s.scrollTop += rect.top - s.getBoundingClientRect().top
+    onScroll()
+  }
 
   async function openScroll(index: number, pos = 0) {
-    const seq = ++openSeq
+    invalidate()
+    const seq = openSeq
+    opening = true
     prevFailed = -1
     segments.value = [{ index, title: d.chapters.value[index]?.title ?? '', paras: [], loading: true }]
     const seg = await d.loadSegment(index)
@@ -42,10 +98,14 @@ export function useScrollMode(d: {
     d.curIndex.value = index
     d.curPos.value = pos
     await nextTick()
+    if (seq !== openSeq) return
     const el = segRefs.get(index)
-    if (scroller.value && el) {
-      scroller.value.scrollTop = el.offsetTop + (pos / 10000) * el.offsetHeight
+    if (el) {
+      indexes.get(el)?.dispose()
+      indexes.delete(el)
     }
+    opening = false
+    seek(pos)
     d.prefetch(index)
     checkLoadMore()
     schedulePrepend()
@@ -65,8 +125,8 @@ export function useScrollMode(d: {
   function checkPrepend() {
     prependTimer = null
     const s = scroller.value
-    if (!s || !s.clientHeight || !d.active()) return
-    if (s.scrollTop < s.clientHeight) prependPrev()
+    if (opening || !s || !s.clientHeight || !d.active()) return
+    if (s.scrollTop < s.clientHeight) void prependPrev()
   }
 
   async function waitScrollIdle() {
@@ -81,9 +141,11 @@ export function useScrollMode(d: {
     if (!first || first.loading || loadingPrev.value) return
     const prev = first.index - 1
     if (prev < 0 || prev === prevFailed) return
+    const seq = openSeq
     loadingPrev.value = true
     try {
       const seg = await d.loadSegment(prev)
+      if (seq !== openSeq) return
       if (seg.error) {
         prevFailed = prev
         return
@@ -94,15 +156,17 @@ export function useScrollMode(d: {
       // curIndex 会一路往回漂移（打开第 50 章，接了 10 章后变成第 40 章）
       const anchor =
         segRefs.get(d.curIndex.value) ?? segRefs.get(first.index)
-      if (!s || !anchor || segments.value[0]?.index !== first.index || !d.active()) return
-      const offset = anchor.offsetTop - s.scrollTop
+      if (seq !== openSeq || !s || !anchor || segments.value[0]?.index !== first.index || !d.active()) return
+      const offset = anchor.getBoundingClientRect().top
       segments.value.unshift(seg)
       await nextTick()
-      s.scrollTop = anchor.offsetTop - offset
+      if (seq !== openSeq) return
+      s.scrollTop += anchor.getBoundingClientRect().top - offset
+      schedulePrepend()
       scheduleTrim()
       if (prev > 0 && !d.isCached(prev - 1)) d.preload(prev - 1)
     } finally {
-      loadingPrev.value = false
+      if (seq === openSeq) loadingPrev.value = false
     }
   }
 
@@ -111,26 +175,37 @@ export function useScrollMode(d: {
     if (!last || last.loading || last.error || loadingMore.value) return
     const next = last.index + 1
     if (next >= d.chapters.value.length) return
+    const seq = openSeq
     loadingMore.value = true
     try {
       const seg = await d.loadSegment(next)
-      if (segments.value[segments.value.length - 1]?.index === last.index) {
+      if (seq === openSeq && segments.value[segments.value.length - 1]?.index === last.index) {
         segments.value.push(seg)
         scheduleTrim()
         d.prefetch(next)
       }
     } finally {
-      loadingMore.value = false
-      nextTick(checkLoadMore)
+      if (seq === openSeq) {
+        loadingMore.value = false
+        nextTick(checkLoadMore)
+      }
     }
   }
 
   let scrollerCheckTimer: ReturnType<typeof setTimeout> | null = null
   const scrollerObserver =
     typeof ResizeObserver !== 'undefined'
-      ? new ResizeObserver(() => {
+      ? new ResizeObserver(entries => {
+          const current = segRefs.get(d.curIndex.value)
+          if (!entries.some(e => e.target === current || e.target === scroller.value)) return
+          const index = d.curIndex.value
+          const seq = openSeq
           if (scrollerCheckTimer) clearTimeout(scrollerCheckTimer)
-          scrollerCheckTimer = setTimeout(checkLoadMore, 100)
+          scrollerCheckTimer = setTimeout(() => {
+            if (seq === openSeq && index === d.curIndex.value && d.active() && !opening && !touching) {
+              seek(d.curPos.value)
+            }
+          }, 100)
         })
       : null
   watch(scroller, (el, old) => {
@@ -161,20 +236,26 @@ export function useScrollMode(d: {
     if (!s || touching || segments.value.length <= KEEP_SEGMENTS) return
     const at = segments.value.findIndex(seg => seg.index === d.curIndex.value)
     if (at >= 0 && at < segments.value.length / 2) {
-      segments.value.splice(Math.max(KEEP_SEGMENTS, at + 2))
+      const boundary = segments.value[Math.max(KEEP_SEGMENTS, at + 2)]
+      const el = boundary && segRefs.get(boundary.index)
+      if (el && el.getBoundingClientRect().top > s.getBoundingClientRect().bottom + s.clientHeight * 1.5)
+        segments.value.splice(Math.max(KEEP_SEGMENTS, at + 2))
       return
     }
     const removeCount = segments.value.length - KEEP_SEGMENTS
     const anchor = segRefs.get(segments.value[removeCount].index)
     if (!anchor) return
-    if (anchor.offsetTop > s.scrollTop) return
-    const offset = anchor.offsetTop - s.scrollTop
+    const offset = anchor.getBoundingClientRect().top
+    if (offset > s.getBoundingClientRect().top - s.clientHeight) return
+    const seq = openSeq
     segments.value.splice(0, removeCount)
     await nextTick()
-    s.scrollTop = anchor.offsetTop - offset
+    if (seq === openSeq) s.scrollTop += anchor.getBoundingClientRect().top - offset
   }
 
   function onTouchStart() {
+    beginMenuScroll()
+    cancelScrollAnimation(scroller.value)
     touching = true
     if (trimTimer) clearTimeout(trimTimer)
     trimTimer = null
@@ -187,31 +268,41 @@ export function useScrollMode(d: {
 
   function checkLoadMore() {
     const s = scroller.value
-    if (!s || !s.clientHeight || !d.active()) return
-    if (s.scrollHeight - s.scrollTop - s.clientHeight < s.clientHeight * 1.5) appendNext()
+    if (opening || !s || !s.clientHeight || !d.active()) return
+    const last = segments.value[segments.value.length - 1]
+    const el = last && segRefs.get(last.index)
+    if (el && el.getBoundingClientRect().bottom < s.getBoundingClientRect().bottom + s.clientHeight * 1.5)
+      void appendNext()
   }
 
-  let lastScrollTop = 0
+  // 只有用户主动滚动才收起菜单。翻页定位、接上前一章和全屏切换也会产生 scroll 事件。
+  let observedTop = 0
+  let menuScrollStart: number | null = null
+  watch(d.menuVisible, open => {
+    menuScrollStart = null
+    if (open) observedTop = scroller.value?.scrollTop ?? 0
+  }, { flush: 'sync' })
+  function beginMenuScroll() {
+    // passive wheel 回调执行时，浏览器可能已经移动了视口。
+    if (d.menuVisible.value && menuScrollStart === null) menuScrollStart = observedTop
+  }
+
   function onScroll() {
     const s = scroller.value
-    if (!s) return
-    const top = s.scrollTop + 60
-    for (const seg of segments.value) {
+    if (!s || opening || !d.active()) return
+    const top = s.getBoundingClientRect().top
+    for (let i = segments.value.length - 1; i >= 0; i--) {
+      const seg = segments.value[i]
       const el = segRefs.get(seg.index)
       if (!el) continue
-      if (top >= el.offsetTop && top < el.offsetTop + el.offsetHeight) {
-        if (d.curIndex.value !== seg.index) d.curIndex.value = seg.index
-        d.curPos.value = Math.max(
-          0,
-          Math.min(10000, ((s.scrollTop - el.offsetTop) / Math.max(1, el.offsetHeight)) * 10000),
-        )
-        break
-      }
+      const box = el.getBoundingClientRect()
+      if (box.top > top + 1 && i > 0) continue
+      d.curIndex.value = seg.index
+      d.curPos.value = box.top >= top - 1 ? 0 : bodyIndex(el).firstPosition(rect => rect.bottom > top + 1)
+      break
     }
-    if (Math.abs(s.scrollTop - lastScrollTop) > 30) {
-      lastScrollTop = s.scrollTop
-      if (d.menuVisible.value) d.menuVisible.value = false
-    }
+    observedTop = s.scrollTop
+    if (menuScrollStart !== null && Math.abs(observedTop - menuScrollStart) > 30) d.menuVisible.value = false
     d.scheduleSave()
     checkLoadMore()
     lastScrollAt = Date.now()
@@ -219,17 +310,16 @@ export function useScrollMode(d: {
     if (trimTimer) scheduleTrim()
   }
 
-  function rememberScrollTop() {
-    lastScrollTop = scroller.value?.scrollTop ?? 0
-  }
-
   function scrollBy(dir: 1 | -1) {
+    beginMenuScroll()
     const s = scroller.value
     if (!s) return
     animateScrollBy(s, dir * (s.clientHeight - 60))
   }
 
   onBeforeUnmount(() => {
+    invalidate()
+    for (const el of segRefs.values()) indexes.get(el)?.dispose()
     if (prependTimer) clearTimeout(prependTimer)
     if (trimTimer) clearTimeout(trimTimer)
     if (scrollerCheckTimer) clearTimeout(scrollerCheckTimer)
@@ -244,11 +334,13 @@ export function useScrollMode(d: {
     setSegRef,
     loadingMore,
     openScroll,
+    reveal,
+    seek,
     appendNext,
     onScroll,
     onTouchStart,
     onTouchEnd,
     scrollBy,
-    rememberScrollTop,
+    beginMenuScroll,
   }
 }

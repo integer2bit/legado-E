@@ -14,7 +14,7 @@ const RECENT_KEY = 'readingRecent'
 
 /** 打开阅读页（沿用 BookChapter 既有的 sessionStorage 约定） */
 export function openBook(
-  book: BaseBook,
+  book: BaseBook & { type?: number; originName?: string; origin?: string },
   chapterIndex = 0,
   chapterPos = 0,
   isSeachBook = false,
@@ -30,6 +30,9 @@ export function openBook(
   sessionStorage.setItem('bookUrl', book.bookUrl)
   sessionStorage.setItem('bookName', book.name)
   sessionStorage.setItem('bookAuthor', book.author)
+  sessionStorage.setItem('bookType', String(book.type ?? 0))
+  sessionStorage.setItem('bookOriginName', book.originName ?? '')
+  sessionStorage.setItem('bookOrigin', book.origin ?? '')
   sessionStorage.setItem('chapterIndex', String(chapterIndex))
   sessionStorage.setItem('chapterPos', String(chapterPos))
   sessionStorage.setItem('isSeachBook', String(isSeachBook))

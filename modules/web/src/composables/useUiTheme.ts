@@ -1,4 +1,4 @@
-import { computed, ref, watchEffect } from 'vue'
+import { computed, onBeforeUnmount, ref, watchEffect } from 'vue'
 
 export type UiThemeMode = 'auto' | 'light' | 'dark'
 
@@ -31,13 +31,21 @@ const isDark = computed(
   () => mode.value === 'dark' || (mode.value === 'auto' && systemDark.value),
 )
 
+const readerColor = ref('')
+export function useReaderThemeColor(color: () => string) {
+  watchEffect(() => { readerColor.value = color() })
+  onBeforeUnmount(() => { readerColor.value = '' })
+}
+
 function applyTheme() {
   const dark = isDark.value
   document.documentElement.classList.toggle('dark', dark)
   document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+  document.documentElement.style.backgroundColor = readerColor.value
+  document.body.style.backgroundColor = readerColor.value
   document
     .querySelector('meta[name="theme-color"]')
-    ?.setAttribute('content', dark ? '#16140f' : '#f6f1e7')
+    ?.setAttribute('content', readerColor.value || (dark ? '#16140f' : '#f6f1e7'))
 }
 
 watchEffect(() => {
